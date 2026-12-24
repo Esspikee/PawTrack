@@ -30,7 +30,7 @@ function mount() {
 
 it("changes screens immediately, preserves user text and keeps the choice after remount", async () => {
   const first = mount();
-  await screen.findByText("Sesion de Novato");
+  await screen.findByText("Sesión de Novato");
   await userEvent.click(screen.getByRole("button", { name: "Inglés" }));
   await screen.findByRole("heading", { name: "Settings" });
   expect(document.documentElement.lang).toBe("en");
@@ -44,7 +44,7 @@ it("changes screens immediately, preserves user text and keeps the choice after 
   await screen.findByRole("heading", { name: "Settings" });
   expect(screen.getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe("true");
   await userEvent.click(screen.getByRole("button", { name: "Español" }));
-  await screen.findByRole("heading", { name: "Configuracion" });
+  await screen.findByRole("heading", { name: "Configuración" });
   expect(document.documentElement.lang).toBe("es");
 });
 
@@ -58,13 +58,13 @@ it("persists Auto and follows browser language changes with a supported fallback
   browserLanguage.mockReturnValue("fr-FR");
   act(() => window.dispatchEvent(new Event("languagechange")));
   await waitFor(() => expect(document.documentElement.lang).toBe("es"));
-  expect(screen.getByRole("heading", { name: "Configuracion" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Configuración" })).toBeTruthy();
 });
 
 it("localizes dates, relative times and placeholders without translating interpolated data", () => {
   expect(resolveLocale("auto", "en-GB")).toBe("en");
   expect(resolveLocale("auto", "fr")).toBe("es");
-  expect(translate("en", "Sesion de {0}", { 0: "Novato" })).toBe("Signed in as Novato");
+  expect(translate("en", "Sesión de {0}", { 0: "Novato" })).toBe("Signed in as Novato");
   expect(formatDateTime("2026-10-05T12:00:00Z", "en").date).toContain("Oct");
   expect(formatDateTime("2026-10-05T12:00:00Z", "es").date).not.toBe(formatDateTime("2026-10-05T12:00:00Z", "en").date);
   expect(formatRelativeTime(new Date(Date.now() - 3600000), "en")).toBe("1 hour ago");

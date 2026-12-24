@@ -26,7 +26,6 @@ function BreedDetails({ categoryLabel, entry }) {
         <span><small>{t("Tipo de animal")}</small><strong>{t(categoryLabel)}</strong></span>
         <span><small>{t("Primer avistamiento")}</small><strong>{dateTime(entry.firstSightingAt).date}</strong></span>
         <span><small>{t("Avistamientos totales")}</small><strong>{entry.totalSightings}</strong></span>
-        {entry.recentLocation && <span><small>{t("Ubicación reciente")}</small><strong>{entry.recentLocation}</strong></span>}
       </div>
       {entry.firstPhotoUrl && <figure className="breed-sighting-photo"><img alt={t("Foto de tu primer avistamiento: {0}", {0: entry.breed.displayName})} className="journal-photo" src={entry.firstPhotoUrl} loading="lazy" /><figcaption>{t("Tu primer avistamiento")}</figcaption></figure>}
       {entry.recentDescription && (

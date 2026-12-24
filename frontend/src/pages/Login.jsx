@@ -36,7 +36,7 @@ function Login() {
         </section>
 
         <nav className="splash-actions" aria-label={t("Acceso")}>
-          <PixelButton className="splash-primary" to="/login-form">{t("Iniciar sesion")}</PixelButton>
+          <PixelButton className="splash-primary" to="/login-form">{t("Iniciar sesión")}</PixelButton>
           <PixelButton className="splash-secondary" to="/register" variant="secondary">{t("Registrarse")}</PixelButton>
         </nav>
       </section>

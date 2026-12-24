@@ -36,8 +36,9 @@ if not SECRET_KEY:
 # JWT Algorithm (can be overridden if needed, defaults to HS256)
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
-# Token expiration time in minutes
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+# Minutes a player stays logged in without opening the game. POST /sesion/renovar
+# starts the count again, and a password reset ends every session.
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(30 * 24 * 60)))
 
 # ==========================================
 # ENVIRONMENT
@@ -90,3 +91,19 @@ APP_VERSION = os.getenv("APP_VERSION", "unknown")
 # Local uploads directory. In production, point this to a persistent disk path
 # if the host filesystem is ephemeral.
 UPLOADS_DIR = os.getenv("UPLOADS_DIR")
+
+# ==========================================
+# CATCH RULES
+# ==========================================
+# How close a player must be to the last place a known animal was seen.
+CATCH_RADIUS_M = int(os.getenv("CATCH_RADIUS_M", "300"))
+# GPS readings vaguer than this are refused. Computers without GPS are often off
+# by kilometers, so raise it in a local .env to try the game on a PC.
+CATCH_MAX_ACCURACY_M = int(os.getenv("CATCH_MAX_ACCURACY_M", "150"))
+CATCH_COOLDOWN_SECONDS = int(os.getenv("CATCH_COOLDOWN_SECONDS", "30"))
+SAME_ANIMAL_HOURS = int(os.getenv("SAME_ANIMAL_HOURS", "12"))
+# For players whose device does not send a time zone, and for older sightings.
+DEFAULT_TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/Bogota")
+PHOTO_MAX_AGE_MINUTES = int(os.getenv("PHOTO_MAX_AGE_MINUTES", "10"))
+# Lets a computer without a camera choose an image file. Keep it off for real players.
+ALLOW_PHOTO_FILES = os.getenv("ALLOW_PHOTO_FILES", "false").strip().lower() in ("true", "1", "yes")

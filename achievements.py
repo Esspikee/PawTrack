@@ -5,16 +5,18 @@ from datetime import datetime, timezone
 import re
 import unicodedata
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
+from catch_rules import local_date
 import models
 
 
 ACHIEVEMENT_CATEGORIES = [
-    {"id": "exploration", "label": "Exploracion", "icon": "mapPin"},
+    {"id": "exploration", "label": "Exploración", "icon": "mapPin"},
     {"id": "dog_breeds", "label": "Razas de perros", "icon": "paw"},
     {"id": "cat_breeds", "label": "Razas de gatos", "icon": "paw"},
-    {"id": "collection", "label": "Coleccion", "icon": "book"},
+    {"id": "collection", "label": "Colección", "icon": "book"},
     {"id": "daily_activity", "label": "Actividad diaria", "icon": "calendar"},
     {"id": "milestones", "label": "Hitos", "icon": "star"},
     {"id": "hidden", "label": "Ocultos", "icon": "lock"},
@@ -22,10 +24,10 @@ ACHIEVEMENT_CATEGORIES = [
 ]
 
 ACHIEVEMENT_RARITIES = {
-    "common": {"label": "Comun"},
-    "uncommon": {"label": "Poco comun"},
+    "common": {"label": "Común"},
+    "uncommon": {"label": "Poco común"},
     "rare": {"label": "Raro"},
-    "epic": {"label": "Epico"},
+    "epic": {"label": "Épico"},
     "legendary": {"label": "Legendario"},
 }
 
@@ -71,26 +73,26 @@ ACHIEVEMENT_DEFINITIONS = [
     {"id": "pack_caller_iii", "title": "Llamado de manada III", "description": "Registra 25 huskies.", "category": "dog_breeds", "rarity": "rare", "pawPrintReward": 25, "target": 25, "hidden": False, "metric": "husky_sightings"},
     {"id": "pack_caller_iv", "title": "Llamado de manada IV", "description": "Registra 50 huskies.", "category": "dog_breeds", "rarity": "epic", "pawPrintReward": 50, "target": 50, "hidden": False, "metric": "husky_sightings"},
     {"id": "pack_caller_v", "title": "Llamado de manada V", "description": "Registra 100 huskies.", "category": "dog_breeds", "rarity": "legendary", "pawPrintReward": 100, "target": 100, "hidden": False, "metric": "husky_sightings"},
-    {"id": "dog_enthusiast_i", "title": "Entusiasta canino I", "description": "Descubre 3 razas unicas de perro.", "category": "dog_breeds", "rarity": "common", "pawPrintReward": 10, "target": 3, "hidden": False, "metric": "unique_dog_breeds"},
-    {"id": "dog_enthusiast_ii", "title": "Entusiasta canino II", "description": "Descubre 5 razas unicas de perro.", "category": "dog_breeds", "rarity": "uncommon", "pawPrintReward": 20, "target": 5, "hidden": False, "metric": "unique_dog_breeds"},
+    {"id": "dog_enthusiast_i", "title": "Entusiasta canino I", "description": "Descubre 3 razas únicas de perro.", "category": "dog_breeds", "rarity": "common", "pawPrintReward": 5, "target": 3, "hidden": False, "metric": "unique_dog_breeds"},
+    {"id": "dog_enthusiast_ii", "title": "Entusiasta canino II", "description": "Descubre 5 razas únicas de perro.", "category": "dog_breeds", "rarity": "uncommon", "pawPrintReward": 20, "target": 5, "hidden": False, "metric": "unique_dog_breeds"},
     {"id": "dog_enthusiast_iii", "title": "Entusiasta canino III", "description": "Descubre todas las razas de perro.", "category": "dog_breeds", "rarity": "legendary", "pawPrintReward": 100, "target": len(DOG_BREEDS), "hidden": False, "metric": "unique_dog_breeds"},
-    {"id": "cat_enthusiast_i", "title": "Entusiasta felino I", "description": "Descubre 3 razas unicas de gato.", "category": "cat_breeds", "rarity": "common", "pawPrintReward": 10, "target": 3, "hidden": False, "metric": "unique_cat_breeds"},
-    {"id": "cat_enthusiast_ii", "title": "Entusiasta felino II", "description": "Descubre 5 razas unicas de gato.", "category": "cat_breeds", "rarity": "uncommon", "pawPrintReward": 20, "target": 5, "hidden": False, "metric": "unique_cat_breeds"},
+    {"id": "cat_enthusiast_i", "title": "Entusiasta felino I", "description": "Descubre 3 razas únicas de gato.", "category": "cat_breeds", "rarity": "common", "pawPrintReward": 5, "target": 3, "hidden": False, "metric": "unique_cat_breeds"},
+    {"id": "cat_enthusiast_ii", "title": "Entusiasta felino II", "description": "Descubre 5 razas únicas de gato.", "category": "cat_breeds", "rarity": "uncommon", "pawPrintReward": 20, "target": 5, "hidden": False, "metric": "unique_cat_breeds"},
     {"id": "cat_enthusiast_iii", "title": "Entusiasta felino III", "description": "Descubre todas las razas de gato.", "category": "cat_breeds", "rarity": "legendary", "pawPrintReward": 100, "target": len(CAT_BREEDS), "hidden": False, "metric": "unique_cat_breeds"},
-    {"id": "new_discovery", "title": "Nuevo descubrimiento", "description": "Descubre una raza por primera vez.", "category": "collection", "rarity": "common", "pawPrintReward": 15, "target": 1, "hidden": False, "metric": "unique_total_breeds"},
-    {"id": "collector_i", "title": "Coleccionista I", "description": "Descubre 5 razas totales.", "category": "collection", "rarity": "common", "pawPrintReward": 20, "target": 5, "hidden": False, "metric": "unique_total_breeds"},
+    {"id": "new_discovery", "title": "Nuevo descubrimiento", "description": "Descubre una raza por primera vez.", "category": "collection", "rarity": "common", "pawPrintReward": 5, "target": 1, "hidden": False, "metric": "unique_total_breeds"},
+    {"id": "collector_i", "title": "Coleccionista I", "description": "Descubre 5 razas totales.", "category": "collection", "rarity": "common", "pawPrintReward": 10, "target": 5, "hidden": False, "metric": "unique_total_breeds"},
     {"id": "collector_ii", "title": "Coleccionista II", "description": "Descubre 10 razas totales.", "category": "collection", "rarity": "rare", "pawPrintReward": 50, "target": 10, "hidden": False, "metric": "unique_total_breeds"},
     {"id": "master_collector", "title": "Coleccionista maestro", "description": "Completa todo el Bestiario.", "category": "collection", "rarity": "legendary", "pawPrintReward": 250, "target": len(BREEDS), "hidden": False, "metric": "unique_total_breeds"},
-    {"id": "daily_explorer", "title": "Explorador diario", "description": "Registra avistamientos durante 3 dias consecutivos.", "category": "daily_activity", "rarity": "common", "pawPrintReward": 10, "target": 3, "hidden": False, "metric": "max_daily_streak"},
-    {"id": "field_researcher", "title": "Investigador de campo", "description": "Registra avistamientos durante 7 dias consecutivos.", "category": "daily_activity", "rarity": "rare", "pawPrintReward": 25, "target": 7, "hidden": False, "metric": "max_daily_streak"},
-    {"id": "wildlife_expert", "title": "Experto en fauna", "description": "Registra avistamientos durante 30 dias consecutivos.", "category": "daily_activity", "rarity": "epic", "pawPrintReward": 100, "target": 30, "hidden": False, "metric": "max_daily_streak"},
-    {"id": "master_naturalist", "title": "Naturalista maestro", "description": "Registra avistamientos durante 100 dias consecutivos.", "category": "daily_activity", "rarity": "legendary", "pawPrintReward": 500, "target": 100, "hidden": False, "metric": "max_daily_streak"},
+    {"id": "daily_explorer", "title": "Explorador diario", "description": "Registra avistamientos durante 3 días consecutivos.", "category": "daily_activity", "rarity": "common", "pawPrintReward": 10, "target": 3, "hidden": False, "metric": "max_daily_streak"},
+    {"id": "field_researcher", "title": "Investigador de campo", "description": "Registra avistamientos durante 7 días consecutivos.", "category": "daily_activity", "rarity": "rare", "pawPrintReward": 25, "target": 7, "hidden": False, "metric": "max_daily_streak"},
+    {"id": "wildlife_expert", "title": "Experto en fauna", "description": "Registra avistamientos durante 30 días consecutivos.", "category": "daily_activity", "rarity": "epic", "pawPrintReward": 100, "target": 30, "hidden": False, "metric": "max_daily_streak"},
+    {"id": "master_naturalist", "title": "Naturalista maestro", "description": "Registra avistamientos durante 100 días consecutivos.", "category": "daily_activity", "rarity": "legendary", "pawPrintReward": 500, "target": 100, "hidden": False, "metric": "max_daily_streak"},
     {"id": "dog_lover", "title": "Amante de perros", "description": "Registra 100 perros.", "category": "milestones", "rarity": "rare", "pawPrintReward": 50, "target": 100, "hidden": False, "metric": "dog_sightings"},
     {"id": "cat_lover", "title": "Amante de gatos", "description": "Registra 100 gatos.", "category": "milestones", "rarity": "rare", "pawPrintReward": 50, "target": 100, "hidden": False, "metric": "cat_sightings"},
     {"id": "field_veteran", "title": "Veterano de campo", "description": "Registra 1000 avistamientos totales.", "category": "milestones", "rarity": "legendary", "pawPrintReward": 500, "target": 1000, "hidden": False, "metric": "total_sightings"},
-    {"id": "lucky_encounter", "title": "Encuentro afortunado", "description": "Registra tu primera raza rara.", "category": "hidden", "rarity": "rare", "pawPrintReward": 100, "target": 1, "hidden": True, "metric": "rare_breed_sightings"},
-    {"id": "perfect_balance", "title": "Equilibrio perfecto", "description": "Registra al menos un perro y un gato el mismo dia.", "category": "hidden", "rarity": "uncommon", "pawPrintReward": 25, "target": 1, "hidden": True, "metric": "balanced_same_day"},
-    {"id": "double_discovery", "title": "Doble descubrimiento", "description": "Descubre dos razas nuevas el mismo dia.", "category": "hidden", "rarity": "rare", "pawPrintReward": 50, "target": 1, "hidden": True, "metric": "double_discovery_day"},
+    {"id": "lucky_encounter", "title": "Encuentro afortunado", "description": "Registra tu primera raza rara.", "category": "hidden", "rarity": "rare", "pawPrintReward": 25, "target": 1, "hidden": True, "metric": "rare_breed_sightings"},
+    {"id": "perfect_balance", "title": "Equilibrio perfecto", "description": "Registra al menos un perro y un gato el mismo día.", "category": "hidden", "rarity": "uncommon", "pawPrintReward": 5, "target": 1, "hidden": True, "metric": "balanced_same_day"},
+    {"id": "double_discovery", "title": "Doble descubrimiento", "description": "Descubre dos razas nuevas el mismo día.", "category": "hidden", "rarity": "rare", "pawPrintReward": 10, "target": 1, "hidden": True, "metric": "double_discovery_day"},
 ]
 
 
@@ -100,43 +102,35 @@ def normalize_text(value: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", without_accents.lower()).strip()
 
 
-def text_matches_alias(value: str | None, alias: str) -> bool:
-    normalized = normalize_text(value)
-    normalized_alias = normalize_text(alias)
-    if not normalized or not normalized_alias:
-        return False
-    tokens = set(normalized.split())
-    compact = normalized.replace(" ", "")
-    compact_alias = normalized_alias.replace(" ", "")
-    return (
-        normalized_alias in normalized
-        or compact_alias in compact
-        or normalized_alias in tokens
-        or compact_alias in tokens
-    )
+BREEDS_BY_ID = {breed["id"]: breed for breed in BREEDS}
+
+
+def is_valid_breed(breed_id: str, species) -> bool:
+    breed = BREEDS_BY_ID.get(breed_id)
+    return bool(breed and breed["species"] == species)
+
+
+def breed_from_old_description(description: str | None, species) -> str | None:
+    """Breed typed in the old form, which saved it as "Breed. Rest of the description".
+
+    Only an exact breed name counts, so "No es un persa" is never read as Persian.
+    """
+    first_part = normalize_text(str(description or "").split(". ")[0])
+    for breed in BREEDS:
+        if breed["species"] == species and first_part in {normalize_text(alias) for alias in breed["aliases"]}:
+            return breed["id"]
+    return None
 
 
 def animal_species(animal: models.Animal | None):
     return animal.especie if animal else None
 
 
-def sighting_search_fields(sighting: models.Avistamiento) -> list[str | None]:
-    animal = sighting.animal
-    return [
-        animal.nombre if animal else None,
-        animal.color_principal if animal else None,
-        sighting.descripcion,
-    ]
-
-
 def breed_for_sighting(sighting: models.Avistamiento) -> dict | None:
-    species = animal_species(sighting.animal)
-    for breed in BREEDS:
-        if breed["species"] != species:
-            continue
-        if any(text_matches_alias(field, alias) for field in sighting_search_fields(sighting) for alias in breed["aliases"]):
-            return breed
-    return None
+    animal = sighting.animal
+    if not animal or not animal.raza or not is_valid_breed(animal.raza, animal.especie):
+        return None
+    return BREEDS_BY_ID[animal.raza]
 
 
 def max_consecutive_days(dates: set) -> int:
@@ -183,10 +177,9 @@ def calculate_metrics(usuario: models.Usuario, db: Session) -> dict[str, int]:
         elif species == models.EspeciePermitida.GATO:
             cat_sightings += 1
 
-        created_at = sighting.fecha_creacion
-        if isinstance(created_at, datetime):
-            active_dates.add(created_at.date())
-            species_by_day[created_at.date()].add(species)
+        day = sighting.fecha_local or local_date(sighting.fecha_creacion)
+        active_dates.add(day)
+        species_by_day[day].add(species)
 
         breed = breed_for_sighting(sighting)
         if not breed:
@@ -200,10 +193,10 @@ def calculate_metrics(usuario: models.Usuario, db: Session) -> dict[str, int]:
             unique_dog_breeds.add(breed["id"])
         elif breed["species"] == models.EspeciePermitida.GATO:
             unique_cat_breeds.add(breed["id"])
-        first_breed_dates.setdefault(breed["id"], created_at.date() if isinstance(created_at, datetime) else None)
+        first_breed_dates.setdefault(breed["id"], day)
 
     unique_total_breeds = unique_dog_breeds | unique_cat_breeds
-    discoveries_by_day = Counter(date for date in first_breed_dates.values() if date is not None)
+    discoveries_by_day = Counter(first_breed_dates.values())
 
     return {
         "total_sightings": len(sightings),
@@ -228,14 +221,47 @@ def rarity_lookup() -> dict[str, dict]:
     return {rarity_id: rarity for rarity_id, rarity in ACHIEVEMENT_RARITIES.items()}
 
 
-def evaluate_user_achievements(usuario: models.Usuario, db: Session) -> list[dict]:
-    unlocked = {
-        achievement.clave_logro: achievement
-        for achievement in db.query(models.LogroUsuario)
-        .filter(models.LogroUsuario.id_usuario == usuario.id_usuario)
-        .all()
-    }
-    metrics = calculate_metrics(usuario, db)
+def lock_users(db: Session, user_ids) -> dict:
+    """Makes other requests that change these players wait until this one is saved.
+
+    Returns the players freshly read, so points can be added without losing what
+    another request has just written. The UPDATE changes nothing; unlike SELECT FOR
+    UPDATE it also works on SQLite. The fixed order prevents deadlocks.
+    """
+    db.flush()
+    locked = {}
+    for user_id in sorted(set(user_ids), key=str):
+        db.execute(
+            update(models.Usuario)
+            .where(models.Usuario.id_usuario == user_id)
+            .values(puntos_totales=models.Usuario.puntos_totales)
+            .execution_options(synchronize_session=False)
+        )
+        user = db.query(models.Usuario).populate_existing().filter(models.Usuario.id_usuario == user_id).first()
+        if user:
+            locked[user_id] = user
+    return locked
+
+
+def evaluate_user_achievements(usuario: models.Usuario, db: Session, revoke: bool = False) -> list[dict]:
+    """Awards what the player has earned. With revoke, also takes back what no longer holds.
+
+    revoke is used when sightings are removed or changed, so ordinary visits never
+    cost anyone an achievement.
+    """
+    def read():
+        rows = db.query(models.LogroUsuario).filter(models.LogroUsuario.id_usuario == usuario.id_usuario).all()
+        return {row.clave_logro: row for row in rows}, calculate_metrics(usuario, db)
+
+    unlocked, metrics = read()
+    if any(
+        (metrics[item["metric"]] >= item["target"]) != (item["id"] in unlocked)
+        for item in ACHIEVEMENT_DEFINITIONS
+        if revoke or item["id"] not in unlocked
+    ):
+        # Something will change. Read again once no other request can award it too.
+        lock_users(db, [usuario.id_usuario])
+        unlocked, metrics = read()
     categories = category_lookup()
     rarities = rarity_lookup()
     responses = []
@@ -258,6 +284,12 @@ def evaluate_user_achievements(usuario: models.Usuario, db: Session) -> list[dic
             usuario.puntos_logros = (usuario.puntos_logros or 0) + definition["pawPrintReward"]
             db.flush()
             unlocked[achievement_id] = achievement_db
+
+        elif achievement_db and revoke and raw_progress < target:
+            usuario.puntos_logros = max(0, (usuario.puntos_logros or 0) - achievement_db.puntos_otorgados)
+            db.delete(achievement_db)
+            db.flush()
+            achievement_db = None
 
         completed = achievement_db is not None
         hidden = bool(definition["hidden"])

@@ -45,8 +45,8 @@ it("handles a new account without displaying unearned badges", async () => {
 });
 
 it("shows maximum-level progress without an imaginary next level", async () => {
-  mount({ currentUser: { username: "Legend", level: 5, rank: "Leyenda", points: 600, xpProgress: 100 } });
-  expect(screen.getByText("600 XP")).toBeTruthy();
+  mount({ currentUser: { username: "Legend", level: 10, rank: "Leyenda", points: 7200, xpProgress: 100 } });
+  expect(screen.getByText("7200 XP")).toBeTruthy();
   expect(screen.getByText("You reached Legend level!")).toBeTruthy();
   await screen.findByText("Your achievements will appear here when you complete them.");
 });

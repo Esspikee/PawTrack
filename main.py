@@ -7,18 +7,33 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from sqlalchemy import inspect, text
-from sqlalchemy.orm import Session
+from sqlalchemy import func, inspect, text, update
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 from jose import JWTError, jwt
 from typing import List
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
+import hmac
+import re
 
 # Importaciones locales
-from achievements import ACHIEVEMENT_CATEGORIES, ACHIEVEMENT_RARITIES, evaluate_user_achievements
+from achievements import (
+    ACHIEVEMENT_CATEGORIES,
+    ACHIEVEMENT_RARITIES,
+    RARE_BREED_IDS,
+    breed_from_old_description,
+    evaluate_user_achievements,
+    ACHIEVEMENT_DEFINITIONS,
+    is_valid_breed,
+    lock_users,
+)
+from catch_rules import approximate_location, as_utc, distance_m, is_near, local_date, minimum_travel_time
+from levels import LEVELS, level_for
+from photos import InvalidPhoto, clean_photo
+from shop import SHOP_ITEMS, SHOP_ITEMS_BY_ID
 from database import engine, SessionLocal
 import models, schemas, security, config, logging_config
 
@@ -30,28 +45,28 @@ logger = logging_config.get_logger(__name__)
 # Fuente de verdad de la curva de niveles. Sin esto, una base de datos NUEVA
 # deja la tabla 'niveles' vacía y el PRIMER registro de usuario falla por la
 # llave foránea nivel_actual -> niveles.nivel. Por eso se siembra al arrancar.
-NIVELES_SEED = [
-    (1, "Novato", 0),
-    (2, "Explorador", 10),
-    (3, "Veterano", 50),
-    (4, "Héroe", 150),
-    (5, "Leyenda", 500),
-]
+NIVELES_SEED = LEVELS
 
 def seed_niveles() -> None:
-    """Inserta los niveles base de forma idempotente (no duplica si ya existen)."""
+    """Keeps the levels table equal to levels.py and moves players when the curve changes."""
     db = SessionLocal()
     try:
-        existentes = {n.nivel for n in db.query(models.Nivel).all()}
-        nuevos = [
-            models.Nivel(nivel=n, titulo=t, puntos_requeridos=p)
-            for (n, t, p) in NIVELES_SEED
-            if n not in existentes
-        ]
-        if nuevos:
-            db.add_all(nuevos)
+        existentes = {n.nivel: n for n in db.query(models.Nivel).all()}
+        cambios = False
+        for nivel, titulo, puntos in NIVELES_SEED:
+            fila = existentes.get(nivel)
+            if not fila:
+                db.add(models.Nivel(nivel=nivel, titulo=titulo, puntos_requeridos=puntos))
+                cambios = True
+            elif (fila.titulo, fila.puntos_requeridos) != (titulo, puntos):
+                fila.titulo, fila.puntos_requeridos = titulo, puntos
+                cambios = True
+        if cambios:
+            db.flush()
+            for usuario in db.query(models.Usuario):
+                usuario.nivel_actual = level_for(usuario.puntos_totales or 0)
             db.commit()
-            logger.info("Niveles seed inserted | count=%d", len(nuevos))
+            logger.info("Levels updated | count=%d", len(NIVELES_SEED))
     except Exception:
         db.rollback()
         logger.exception("Failed to seed niveles", exc_info=True)
@@ -91,6 +106,52 @@ def ensure_admin_column() -> None:
             connection.execute(text("ALTER TABLE usuarios ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
+def ensure_catch_columns() -> None:
+    """Adds the columns behind catches, breeds, account recovery, blocking and the shop."""
+    inspector = inspect(engine)
+    user_columns = {column["name"] for column in inspector.get_columns("usuarios")}
+    animal_columns = {column["name"] for column in inspector.get_columns("animales")}
+    sighting_columns = {column["name"] for column in inspector.get_columns("avistamientos")}
+    confirmation_columns = {column["name"] for column in inspector.get_columns("confirmaciones")}
+    timestamp = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+    additions = {
+        "ultima_captura_en": timestamp,
+        "ultima_captura_latitud": "DOUBLE PRECISION",
+        "ultima_captura_longitud": "DOUBLE PRECISION",
+        "ultima_confirmacion_en": timestamp,
+        "ultima_confirmacion_latitud": "DOUBLE PRECISION",
+        "ultima_confirmacion_longitud": "DOUBLE PRECISION",
+        "codigo_recuperacion": "VARCHAR(64)",
+        "version_token": "INTEGER NOT NULL DEFAULT 0",
+        "bloqueado": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "patitas_gastadas": "INTEGER NOT NULL DEFAULT 0",
+        "avatar": "VARCHAR(40)",
+        "marco": "VARCHAR(40)",
+    }
+    with engine.begin() as connection:
+        for name, sql_type in additions.items():
+            if name not in user_columns:
+                connection.execute(text(f"ALTER TABLE usuarios ADD COLUMN {name} {sql_type}"))
+        if "raza" not in animal_columns:
+            connection.execute(text("ALTER TABLE animales ADD COLUMN raza VARCHAR(40)"))
+        if "fecha_local" not in sighting_columns:
+            connection.execute(text("ALTER TABLE avistamientos ADD COLUMN fecha_local DATE"))
+        if "xp_autor" not in confirmation_columns:
+            connection.execute(text("ALTER TABLE confirmaciones ADD COLUMN xp_autor INTEGER NOT NULL DEFAULT 0"))
+    if "raza" not in animal_columns:
+        fill_breeds_from_old_form()
+
+
+def fill_breeds_from_old_form() -> None:
+    """Runs once: keeps breeds that players typed exactly in the old form."""
+    with SessionLocal() as db:
+        for animal in db.query(models.Animal).options(selectinload(models.Animal.avistamientos)):
+            first = min(animal.avistamientos, key=lambda item: item.fecha_creacion, default=None)
+            if first:
+                animal.raza = breed_from_old_description(first.descripcion, animal.especie)
+        db.commit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # --- startup ---
@@ -100,6 +161,7 @@ async def lifespan(app: FastAPI):
     ensure_optional_animal_name_column()
     ensure_achievement_columns()
     ensure_admin_column()
+    ensure_catch_columns()
     # 3. Sembrar los niveles base (idempotente).
     seed_niveles()
     logger.info(
@@ -153,31 +215,10 @@ UPLOADS_DIR = (
 # Se crea automáticamente al iniciar la app (y antes de montar StaticFiles).
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Límite de tamaño: 10 MB. No confiamos en Content-Length; contamos bytes reales.
+# Límite de tamaño: 10 MB. No confiamos en Content-Length; leemos bytes reales.
 # El cliente comprime las fotos antes de subirlas, así que este límite actúa
 # como red de seguridad frente a archivos sin comprimir o manipulados.
 MAX_FILE_SIZE = 10 * 1024 * 1024
-UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB por lectura (streaming a disco)
-
-# Tipos permitidos -> extensión canónica. La extensión NUNCA proviene del
-# nombre original enviado por el cliente, sino de este mapa controlado.
-ALLOWED_IMAGE_TYPES = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-}
-
-# Firmas binarias ("magic bytes") para verificar que el contenido real coincide
-# con el Content-Type declarado (defensa en profundidad contra spoofing).
-def _content_matches_declared_type(content_type: str, header: bytes) -> bool:
-    if content_type == "image/jpeg":
-        return header[:3] == b"\xff\xd8\xff"
-    if content_type == "image/png":
-        return header[:8] == b"\x89PNG\r\n\x1a\n"
-    if content_type == "image/webp":
-        return header[:4] == b"RIFF" and header[8:12] == b"WEBP"
-    return False
-
 # 5. Servir archivos estáticos: las imágenes subidas quedan disponibles en /uploads/<archivo>
 app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
 
@@ -249,6 +290,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             logger.warning("JWT token decoded without subject", extra={"client_ip": request.client.host if request and request.client else "unknown"})
             raise credentials_exception
         token_data = schemas.TokenData(email=email)
+        token_version = payload.get("ver", 0)
     except JWTError as exc:
         logger.warning(
             "JWT validation failed while authenticating request %s | client_ip=%s",
@@ -265,20 +307,188 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             request.client.host if request and request.client else "unknown",
         )
         raise credentials_exception
-        
+    if token_version != (usuario.version_token or 0):
+        # The password was reset, or the account blocked, after this session started.
+        raise credentials_exception
+    if payload.get("uid", str(usuario.id_usuario)) != str(usuario.id_usuario):
+        # That account was deleted and someone registered again with its email.
+        raise credentials_exception
+
     return usuario
 
 # ==========================================
 # FUNCIONES AUXILIARES (LÓGICA DE NEGOCIO)
 # ==========================================
-def actualizar_nivel_usuario(usuario: models.Usuario, db: Session):
-    nivel_correspondiente = db.query(models.Nivel)\
-        .filter(models.Nivel.puntos_requeridos <= usuario.puntos_totales)\
-        .order_by(models.Nivel.puntos_requeridos.desc())\
-        .first()
-        
-    if nivel_correspondiente and usuario.nivel_actual != nivel_correspondiente.nivel:
-        usuario.nivel_actual = nivel_correspondiente.nivel
+def actualizar_nivel_usuario(usuario: models.Usuario):
+    usuario.nivel_actual = level_for(usuario.puntos_totales or 0)
+
+
+def crear_sesion(usuario: models.Usuario) -> dict:
+    token = security.crear_token_acceso(data={
+        "sub": usuario.email, "uid": str(usuario.id_usuario), "ver": usuario.version_token or 0,
+    })
+    return {"access_token": token, "token_type": "bearer"}
+
+
+def buscar_usuario_por_email(db: Session, email: str):
+    """Capital letters do not matter. Exact matches win for old accounts that differ only by case."""
+    exacto = db.query(models.Usuario).filter(models.Usuario.email == email).first()
+    return exacto or db.query(models.Usuario).filter(func.lower(models.Usuario.email) == email.strip().lower()).first()
+
+
+def ver_avistamiento(avistamiento: models.Avistamiento, usuario: models.Usuario) -> dict:
+    """A sighting as this player may see it: exact only when it is their own."""
+    es_mio = avistamiento.id_usuario == usuario.id_usuario
+    latitud, longitud = avistamiento.latitud, avistamiento.longitud
+    if not es_mio:
+        latitud, longitud = approximate_location(avistamiento.id_animal, latitud, longitud)
+    return {
+        "id_avistamiento": avistamiento.id_avistamiento,
+        "id_animal": avistamiento.id_animal,
+        "latitud": latitud,
+        "longitud": longitud,
+        "ubicacion_aproximada": not es_mio,
+        "descripcion": avistamiento.descripcion,
+        "foto_url": avistamiento.foto_url,
+        "fecha_creacion": avistamiento.fecha_creacion,
+        "cantidad_confirmaciones": avistamiento.cantidad_confirmaciones,
+        "es_mio": es_mio,
+        "confirmado_por_mi": any(c.id_usuario == usuario.id_usuario for c in avistamiento.confirmaciones),
+    }
+
+
+def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = False) -> dict:
+    """An animal as this player may see it: its place on the map is always approximate."""
+    latitud, longitud = approximate_location(animal.id_animal, animal.ultima_latitud, animal.ultima_longitud)
+    datos = {
+        "id_animal": animal.id_animal,
+        "nombre": animal.nombre,
+        "especie": animal.especie,
+        "raza": animal.raza,
+        "color_principal": animal.color_principal,
+        "foto_principal": animal.foto_principal,
+        "total_avistamientos": animal.total_avistamientos,
+        "ultima_latitud": latitud,
+        "ultima_longitud": longitud,
+        "fecha_ultimo_avistamiento": animal.fecha_ultimo_avistamiento,
+        "cantidad_confirmaciones": animal.cantidad_confirmaciones,
+        "es_descubridor": animal.id_descubridor == usuario.id_usuario,
+    }
+    if detalle:
+        datos["fecha_primer_avistamiento"] = animal.fecha_primer_avistamiento
+        datos["avistamientos"] = [ver_avistamiento(item, usuario) for item in animal.avistamientos]
+    return datos
+
+
+def bloquear_animal(db: Session, id_animal: UUID) -> models.Animal | None:
+    """Changes to one animal's sightings and confirmations wait for each other.
+
+    Always lock the animal before any player (see lock_users) to avoid deadlocks.
+    """
+    db.flush()
+    db.execute(
+        update(models.Animal)
+        .where(models.Animal.id_animal == id_animal)
+        .values(total_avistamientos=models.Animal.total_avistamientos)
+        .execution_options(synchronize_session=False)
+    )
+    return db.query(models.Animal).populate_existing().filter(models.Animal.id_animal == id_animal).first()
+
+
+def cambiar_xp(usuario: models.Usuario, cantidad: int) -> None:
+    """Only for players returned by lock_users."""
+    usuario.puntos_totales = max(0, usuario.puntos_totales + cantidad)
+    actualizar_nivel_usuario(usuario)
+
+
+def quitar_confirmacion(id_usuario: UUID, id_avistamiento: UUID, db: Session) -> bool:
+    """Removes a confirmation and the XP it gave to both players, without committing."""
+    avistamiento = db.query(models.Avistamiento).filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
+    if not avistamiento or not bloquear_animal(db, avistamiento.id_animal):
+        return False
+    confirmacion = db.query(models.Confirmacion).filter(
+        models.Confirmacion.id_usuario == id_usuario, models.Confirmacion.id_avistamiento == id_avistamiento
+    ).first()
+    if not confirmacion:
+        return False
+    usuarios = lock_users(db, [id_usuario, avistamiento.id_usuario])
+    cambiar_xp(usuarios[id_usuario], -XP_POR_CONFIRMAR)
+    cambiar_xp(usuarios[avistamiento.id_usuario], -confirmacion.xp_autor)
+    db.delete(confirmacion)
+    db.flush()
+    return True
+
+
+def quitar_avistamiento(avistamiento: models.Avistamiento, db: Session, revisar_autor: bool = True) -> set[str] | None:
+    """Removes a sighting and everything that came from it, without committing.
+
+    Takes back its XP, the confirmers' XP and the achievements the author no longer
+    meets, and corrects the animal, or removes it when nobody else has seen it.
+    Returns the photo urls to pass to borrar_fotos after the commit, or None if
+    another request removed the sighting first.
+    """
+    id_avistamiento, id_animal = avistamiento.id_avistamiento, avistamiento.id_animal
+    animal = bloquear_animal(db, id_animal)
+    avistamiento = db.query(models.Avistamiento).populate_existing().filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
+    if not animal or not avistamiento:
+        return None
+
+    confirmaciones = db.query(models.Confirmacion).filter(models.Confirmacion.id_avistamiento == id_avistamiento).all()
+    usuarios = lock_users(db, [avistamiento.id_usuario, *(item.id_usuario for item in confirmaciones)])
+    for confirmacion in confirmaciones:
+        cambiar_xp(usuarios[confirmacion.id_usuario], -XP_POR_CONFIRMAR)
+    autor = usuarios[avistamiento.id_usuario]
+    cambiar_xp(autor, -XP_POR_CAPTURA - sum(item.xp_autor for item in confirmaciones))
+
+    fotos = {avistamiento.foto_url}
+    db.delete(avistamiento)
+    db.flush()
+
+    restantes = db.query(models.Avistamiento).filter(
+        models.Avistamiento.id_animal == id_animal
+    ).order_by(models.Avistamiento.fecha_creacion.desc()).all()
+    if restantes:
+        ultimo = restantes[0]
+        animal.total_avistamientos = len(restantes)
+        animal.fecha_ultimo_avistamiento = ultimo.fecha_creacion
+        animal.ultima_latitud = ultimo.latitud
+        animal.ultima_longitud = ultimo.longitud
+        animal.fecha_primer_avistamiento = restantes[-1].fecha_creacion
+        if animal.foto_principal in fotos:
+            animal.foto_principal = next((item.foto_url for item in restantes if item.foto_url), None)
+    else:
+        fotos.add(animal.foto_principal)
+        db.expire(animal, ["avistamientos"])
+        db.delete(animal)
+    db.flush()
+    if revisar_autor:
+        evaluate_user_achievements(autor, db, revoke=True)
+    return {foto for foto in fotos if foto}
+
+
+def borrar_fotos(urls: set[str], db: Session) -> None:
+    """Deletes photo files nothing points to any more. Call it after the commit."""
+    for url in urls:
+        nombre = re.fullmatch(r"/uploads/([\w-]+\.\w+)", url)
+        en_uso = db.query(models.Avistamiento).filter(models.Avistamiento.foto_url == url).first() or db.query(
+            models.Animal
+        ).filter(models.Animal.foto_principal == url).first()
+        if not nombre or en_uso:
+            continue
+        try:
+            (UPLOADS_DIR / nombre[1]).unlink(missing_ok=True)
+        except OSError:
+            # The record is already gone; a file left behind must not turn this into an error.
+            logger.exception("Could not delete photo file %s", nombre[1])
+
+
+def cerrar_reportes(db: Session, tipo: str, id_objeto: UUID, estado: str) -> int:
+    return db.query(models.Reporte).filter(
+        models.Reporte.tipo == tipo, models.Reporte.id_objeto == id_objeto, models.Reporte.estado == "pendiente"
+    ).update({"estado": estado, "fecha_revision": datetime.now(timezone.utc)}, synchronize_session=False)
+
+
+CON_AVISTAMIENTOS = selectinload(models.Animal.avistamientos).selectinload(models.Avistamiento.confirmaciones)
 
 
 # ==========================================
@@ -323,7 +533,7 @@ def obtener_logros_usuario(
     db.refresh(current_user)
     return {
         "puntos_logros": current_user.puntos_logros or 0,
-        "patitas": current_user.puntos_logros or 0,
+        "patitas": current_user.patitas,
         "categorias": ACHIEVEMENT_CATEGORIES,
         "rarezas": [
             {"id": rarity_id, "label": rarity["label"]}
@@ -333,25 +543,27 @@ def obtener_logros_usuario(
     }
 
 @app.get("/usuarios/", response_model=List[schemas.UsuarioPublico])
-def obtener_usuarios(db: Session = Depends(get_db)):
+def obtener_usuarios(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
     return db.query(models.Usuario).all()
 
-@app.post("/usuarios/", response_model=schemas.UsuarioResponse)
+@app.post("/usuarios/", response_model=schemas.UsuarioRegistrado)
 @limiter.limit("3/minute")
 def crear_usuario(usuario: schemas.UsuarioCreate, db: Session = Depends(get_db), request: Request = None):
     """Crear nuevo usuario. Retorna datos completos incluyendo email al usuario que se registró."""
     # Pre-chequeo de duplicados para devolver un mensaje claro al frontend.
     # (La UniqueConstraint de la BD sigue siendo la garantía final ante una carrera.)
-    if db.query(models.Usuario).filter(models.Usuario.email == usuario.email).first():
+    if buscar_usuario_por_email(db, usuario.email):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El correo ya está registrado.")
-    if db.query(models.Usuario).filter(models.Usuario.username == usuario.username).first():
+    if db.query(models.Usuario).filter(func.lower(models.Usuario.username) == usuario.username.lower()).first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El nombre de usuario ya está en uso.")
 
+    codigo = security.crear_codigo_recuperacion()
     hashed_pwd = security.obtener_password_hasheado(usuario.password)
     nuevo_usuario = models.Usuario(
         username=usuario.username, 
-        email=usuario.email,       
-        password=hashed_pwd
+        email=usuario.email.lower(),
+        password=hashed_pwd,
+        codigo_recuperacion=security.hash_codigo_recuperacion(codigo),
     )
     db.add(nuevo_usuario)
     commit_db(db)
@@ -362,12 +574,113 @@ def crear_usuario(usuario: schemas.UsuarioCreate, db: Session = Depends(get_db),
         usuario.username,
         nuevo_usuario.id_usuario,
     )
-    return nuevo_usuario
+    return {
+        **schemas.UsuarioResponse.model_validate(nuevo_usuario).model_dump(),
+        "codigo_recuperacion": codigo,
+    }
+
+@app.post("/usuarios/me/codigo-recuperacion", response_model=schemas.CodigoRecuperacionResponse)
+@limiter.limit("5/minute")
+def renovar_codigo_recuperacion(
+    datos: schemas.PasswordActual,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """Replaces the recovery code. The old one stops working."""
+    if not security.verificar_password(datos.password, current_user.password):
+        # 403, not 401: the session is fine, only the typed password is wrong.
+        raise HTTPException(status_code=403, detail="La contraseña no es correcta.")
+    codigo = security.crear_codigo_recuperacion()
+    current_user.codigo_recuperacion = security.hash_codigo_recuperacion(codigo)
+    commit_db(db)
+    return {"codigo_recuperacion": codigo}
+
+@app.post("/cuenta/recuperar", response_model=schemas.CodigoRecuperacionResponse)
+@limiter.limit("5/minute")
+def recuperar_cuenta(datos: schemas.RecuperarCuenta, request: Request, db: Session = Depends(get_db)):
+    """Sets a new password with the recovery code, then issues the next code."""
+    usuario = buscar_usuario_por_email(db, datos.email)
+    esperado = (usuario.codigo_recuperacion if usuario else None) or ""
+    if not hmac.compare_digest(esperado, security.hash_codigo_recuperacion(datos.codigo)):
+        # Same answer for an unknown email, so this cannot be used to look up accounts.
+        raise HTTPException(status_code=400, detail="El correo o el código de recuperación no es correcto.")
+    codigo = security.crear_codigo_recuperacion()
+    # The WHERE clause makes each code work once, even with simultaneous requests.
+    cambio = db.execute(
+        update(models.Usuario)
+        .where(models.Usuario.id_usuario == usuario.id_usuario, models.Usuario.codigo_recuperacion == esperado)
+        .values(
+            password=security.obtener_password_hasheado(datos.password_nueva),
+            codigo_recuperacion=security.hash_codigo_recuperacion(codigo),
+            version_token=models.Usuario.version_token + 1,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if cambio.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="El correo o el código de recuperación no es correcto.")
+    commit_db(db)
+    logger.info("Password reset with recovery code | user_id=%s", usuario.id_usuario)
+    return {"codigo_recuperacion": codigo}
+
+@app.delete("/usuarios/me", response_model=schemas.MensajeResponse)
+@limiter.limit("5/minute")
+def eliminar_cuenta(
+    datos: schemas.PasswordActual,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """Deletes the account with its sightings and photos.
+
+    Animals that other players also saw stay on the map, without this player's data.
+    """
+    if not security.verificar_password(datos.password, current_user.password):
+        raise HTTPException(status_code=403, detail="La contraseña no es correcta.")
+    yo = current_user.id_usuario
+
+    # 1. Confirmations given to other players, then this player's sightings.
+    for (id_avistamiento,) in db.query(models.Confirmacion.id_avistamiento).filter(models.Confirmacion.id_usuario == yo).all():
+        quitar_confirmacion(yo, id_avistamiento, db)
+    fotos = {url for (url,) in db.query(models.Foto.url).filter(models.Foto.id_usuario == yo)}
+    for avistamiento in db.query(models.Avistamiento).filter(models.Avistamiento.id_usuario == yo).all():
+        id_avistamiento, id_animal = avistamiento.id_avistamiento, avistamiento.id_animal
+        fotos |= quitar_avistamiento(avistamiento, db, revisar_autor=False) or set()
+        cerrar_reportes(db, "avistamiento", id_avistamiento, "eliminado")
+        if not db.query(models.Animal).filter(models.Animal.id_animal == id_animal).first():
+            cerrar_reportes(db, "animal", id_animal, "eliminado")
+
+    # 2. Animals still seen by others go to whoever saw them first.
+    for animal in db.query(models.Animal).filter(
+        (models.Animal.id_descubridor == yo) | models.Animal.foto_principal.in_(fotos)
+    ).all():
+        restantes = db.query(models.Avistamiento).filter(
+            models.Avistamiento.id_animal == animal.id_animal
+        ).order_by(models.Avistamiento.fecha_creacion.asc()).all()
+        if not restantes:
+            db.delete(animal)
+            continue
+        if animal.id_descubridor == yo:
+            animal.id_descubridor = restantes[0].id_usuario
+        if animal.foto_principal in fotos:
+            animal.foto_principal = next((item.foto_url for item in reversed(restantes) if item.foto_url), None)
+    db.flush()
+
+    # 3. Everything else that belongs to the account. Reports stay, without a name.
+    db.query(models.Reporte).filter(models.Reporte.id_usuario == yo).update({"id_usuario": None}, synchronize_session=False)
+    for modelo in (models.Foto, models.Compra, models.LogroUsuario):
+        db.query(modelo).filter(modelo.id_usuario == yo).delete(synchronize_session=False)
+    db.query(models.Usuario).filter(models.Usuario.id_usuario == yo).delete(synchronize_session=False)
+    commit_db(db)
+    borrar_fotos(fotos, db)
+    logger.info("Account deleted | user_id=%s", yo)
+    return {"mensaje": "Tu cuenta se eliminó."}
 
 @app.post("/login", response_model=schemas.Token)
 @limiter.limit("5/minute")
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db), request: Request = None):
-    usuario_db = db.query(models.Usuario).filter(models.Usuario.email == form_data.username).first()
+    usuario_db = buscar_usuario_por_email(db, form_data.username)
     client_ip = request.client.host if request and request.client else "unknown"
     if not usuario_db or not security.verificar_password(form_data.password, usuario_db.password):
         logger.warning(
@@ -380,187 +693,76 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
             detail="Correo o contraseña incorrectos",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    access_token = security.crear_token_acceso(data={"sub": usuario_db.email})
+    if usuario_db.bloqueado:
+        raise HTTPException(status_code=403, detail="Esta cuenta está bloqueada por incumplir las normas.")
     logger.info(
         "Login successful | user_id=%s | email=%s",
         usuario_db.id_usuario,
         usuario_db.email,
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+    return crear_sesion(usuario_db)
+
+
+@app.post("/sesion/renovar", response_model=schemas.Token)
+def renovar_sesion(current_user: models.Usuario = Depends(get_current_user)):
+    """A new token for a session that is still valid, so active players never have to log in again."""
+    return crear_sesion(current_user)
 
 # ==========================================
 # ENDPOINT DE CARGA DE IMÁGENES (LOCAL, MVP)
 # ==========================================
 @app.post("/upload", response_model=schemas.UploadResponse)
 @limiter.limit("20/minute")
-async def subir_imagen(
+def subir_imagen(
     request: Request,
     file: UploadFile = File(...),
+    db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user),
 ):
     """
-    Recibe UNA imagen vía multipart/form-data, la valida y la guarda localmente
-    en uploads/ con un nombre UUID. Devuelve la URL pública servida por StaticFiles.
-
-    El frontend luego envía esa 'url' como foto_principal / foto_url al crear
-    animales o avistamientos. Este endpoint NO toca la base de datos.
+    Receives one photo, cleans it (see photos.py) and stores it under a random name.
+    The returned url can be used once, by this player, in POST /capturas.
     """
-    # 1. Validar el tipo MIME declarado (rechaza todo lo que no sea jpg/png/webp).
-    content_type = (file.content_type or "").lower()
-    if content_type not in ALLOWED_IMAGE_TYPES:
-        logger.warning(
-            "Image upload rejected (unsupported type) | user_id=%s | content_type=%s",
-            current_user.id_usuario,
-            content_type or "none",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file type",
-        )
-
-    extension = ALLOWED_IMAGE_TYPES[content_type]
-    stored_filename = f"{uuid4().hex}.{extension}"
-    destino = UPLOADS_DIR / stored_filename
-
-    # Cinturón y tirantes: garantizamos que el destino quede DENTRO de uploads/.
-    # Como el nombre es un UUID generado por nosotros esto nunca debería fallar,
-    # pero protege ante cualquier regresión futura (path traversal).
-    if UPLOADS_DIR.resolve() not in destino.resolve().parents:
-        logger.error(
-            "Image upload aborted (path escape detected) | user_id=%s | target=%s",
-            current_user.id_usuario,
-            destino,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid storage path",
-        )
-
-    # 2. Leer el primer bloque y verificar las firmas binarias ANTES de escribir.
-    first_chunk = await file.read(UPLOAD_CHUNK_SIZE)
-    if not _content_matches_declared_type(content_type, first_chunk[:16]):
-        logger.warning(
-            "Image upload rejected (content/type mismatch) | user_id=%s | content_type=%s",
-            current_user.id_usuario,
-            content_type,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File content does not match its declared type",
-        )
-
-    # 3. Volcar a disco por streaming, contando bytes reales para imponer el límite.
-    total_bytes = 0
+    contenido = file.file.read(MAX_FILE_SIZE + 1)
+    if len(contenido) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=400, detail="La foto debe pesar 10 MB o menos.")
     try:
-        with destino.open("wb") as buffer:
-            chunk = first_chunk
-            while chunk:
-                total_bytes += len(chunk)
-                if total_bytes > MAX_FILE_SIZE:
-                    buffer.close()
-                    destino.unlink(missing_ok=True)
-                    logger.warning(
-                        "Image upload rejected (too large) | user_id=%s | bytes_so_far=%s",
-                        current_user.id_usuario,
-                        total_bytes,
-                    )
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="File exceeds maximum size of 10 MB",
-                    )
-                buffer.write(chunk)
-                chunk = await file.read(UPLOAD_CHUNK_SIZE)
-    except HTTPException:
-        raise
-    except Exception:
-        # Fallo de almacenamiento: limpiamos cualquier archivo parcial y reportamos.
-        destino.unlink(missing_ok=True)
-        logger.exception(
-            "Image upload failed (storage error) | user_id=%s",
-            current_user.id_usuario,
-            exc_info=True,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Could not store the uploaded file",
-        )
-    finally:
-        await file.close()
+        limpia, huella = clean_photo(contenido)
+    except InvalidPhoto as exc:
+        logger.warning("Image upload rejected | user_id=%s | reason=%s", current_user.id_usuario, exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # 4. Éxito. NUNCA registramos contenido ni binario, solo metadatos.
-    logger.info(
-        "Image uploaded | user_id=%s | stored_filename=%s | bytes=%s",
-        current_user.id_usuario,
-        stored_filename,
-        total_bytes,
-    )
-    return {"filename": stored_filename, "url": f"/uploads/{stored_filename}"}
+    nombre = f"{uuid4().hex}.jpg"
+    destino = UPLOADS_DIR / nombre
+    try:
+        destino.write_bytes(limpia)
+        db.add(models.Foto(id_usuario=current_user.id_usuario, url=f"/uploads/{nombre}", huella=huella))
+        commit_db(db)
+    except Exception:
+        destino.unlink(missing_ok=True)
+        raise
+
+    logger.info("Image uploaded | user_id=%s | stored_filename=%s | bytes=%s", current_user.id_usuario, nombre, len(limpia))
+    return {"filename": nombre, "url": f"/uploads/{nombre}"}
 
 # ==========================================
 # ENDPOINTS DE ANIMALES (INDIVIDUO Y CICLO DE VIDA)
 # ==========================================
 @app.get("/animales/", response_model=List[schemas.AnimalResponse])
-def obtener_animales(db: Session = Depends(get_db)):
-    return db.query(models.Animal).all()
+def obtener_animales(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
+    animales = db.query(models.Animal).options(CON_AVISTAMIENTOS).all()
+    return [ver_animal(animal, current_user) for animal in animales]
 
 @app.get("/animales/{id_animal}", response_model=schemas.AnimalDetalleResponse)
-def obtener_animal_detalle(id_animal: UUID,db: Session = Depends(get_db)):
+def obtener_animal_detalle(
+    id_animal: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
     animal_db = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).first()
     if not animal_db:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El animal no existe.")
-    return animal_db
-
-@app.post("/animales/", response_model=schemas.AnimalDetalleResponse)
-def registrar_nuevo_animal(
-    datos: schemas.AnimalCreate, 
-    db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
-):
-    ahora = datetime.now(timezone.utc)
-
-    # 1. Crear Animal
-    nuevo_animal = models.Animal(
-        id_descubridor=current_user.id_usuario,
-        nombre=datos.nombre.strip() if datos.nombre else None,
-        especie=datos.especie,
-        color_principal=datos.color_principal,
-        foto_principal=datos.foto_principal,
-        fecha_primer_avistamiento=ahora,
-        fecha_ultimo_avistamiento=ahora,
-        total_avistamientos=1,
-        ultima_latitud=datos.latitud,
-        ultima_longitud=datos.longitud
-    )
-    db.add(nuevo_animal)
-    db.flush()
-
-    # 2. Crear Primer Avistamiento
-    nuevo_avistamiento = models.Avistamiento(
-        id_animal=nuevo_animal.id_animal,
-        id_usuario=current_user.id_usuario,
-        latitud=datos.latitud,
-        longitud=datos.longitud,
-        descripcion=datos.descripcion or "",
-        foto_url=datos.foto_principal,
-        fecha_creacion=ahora
-    )
-    db.add(nuevo_avistamiento)
-
-    # 3. Otorgar XP
-    current_user.puntos_totales += 5
-    actualizar_nivel_usuario(current_user, db)
-    evaluate_user_achievements(current_user, db)
-
-    commit_db(db)
-    db.refresh(nuevo_animal)
-
-    logger.info(
-        "Animal created | animal_id=%s | nombre=%s | especie=%s",
-        nuevo_animal.id_animal,
-        nuevo_animal.nombre,
-        nuevo_animal.especie,
-    )
-    return nuevo_animal
+    return ver_animal(animal_db, current_user, detalle=True)
 
 @app.put("/animales/{id_animal}", response_model=schemas.AnimalResponse)
 def actualizar_animal(
@@ -569,73 +771,215 @@ def actualizar_animal(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    animal_db = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).first()
+    animal_db = bloquear_animal(db, id_animal)
     if not animal_db:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El animal no existe.")
     if str(animal_db.id_descubridor) != str(current_user.id_usuario):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permisos para modificar el perfil de este animal.")
 
-    animal_db.nombre = animal_actualizado.nombre.strip() if animal_actualizado.nombre else None
+    if animal_actualizado.raza and not is_valid_breed(animal_actualizado.raza, animal_actualizado.especie):
+        raise HTTPException(status_code=422, detail="Esa raza no corresponde a este animal.")
+    foto = animal_actualizado.foto_principal
+    if foto and foto != animal_db.foto_principal and not db.query(models.Foto).filter(
+        models.Foto.url == foto, models.Foto.id_usuario == current_user.id_usuario
+    ).first():
+        raise HTTPException(status_code=422, detail="Usa una foto que hayas tomado en PawTrack.")
+
+    animal_db.nombre = (animal_actualizado.nombre or "").strip() or None
     animal_db.especie = animal_actualizado.especie
-    animal_db.color_principal = animal_actualizado.color_principal
-    animal_db.foto_principal = animal_actualizado.foto_principal
+    animal_db.color_principal = animal_actualizado.color_principal.strip()
+    animal_db.raza = animal_actualizado.raza or None
+    if "foto_principal" in animal_actualizado.model_fields_set:
+        animal_db.foto_principal = animal_actualizado.foto_principal
+    db.flush()
+    autores = {item.usuario for item in animal_db.avistamientos}
+    for autor in sorted(autores, key=lambda item: str(item.id_usuario)):
+        evaluate_user_achievements(autor, db, revoke=True)
 
     commit_db(db)
     db.refresh(animal_db)
-    return animal_db
+    return ver_animal(animal_db, current_user)
 
 # ==========================================
 # ENDPOINTS DE SEGUIMIENTO (FASE 4.5)
 # ==========================================
-@app.post("/animales/{id_animal}/avistamientos", response_model=schemas.AvistamientoResponse)
-def agregar_avistamiento(
-    id_animal: UUID,
-    datos: schemas.AvistamientoCreate,
+XP_POR_CAPTURA = 5
+XP_POR_CONFIRMAR = 1
+MAX_ACTIVIDAD = 50
+
+@app.get("/capturas/reglas", response_model=schemas.ReglasCaptura)
+def obtener_reglas_captura(current_user: models.Usuario = Depends(get_current_user)):
+    return {
+        "radio_m": config.CATCH_RADIUS_M,
+        "precision_maxima_m": config.CATCH_MAX_ACCURACY_M,
+        "espera_segundos": config.CATCH_COOLDOWN_SECONDS,
+        "horas_mismo_animal": config.SAME_ANIMAL_HOURS,
+        "permite_archivos": config.ALLOW_PHOTO_FILES,
+    }
+
+
+def comprobar_ritmo(usuario: models.Usuario, latitud: float, longitud: float, ahora: datetime) -> None:
+    """Waiting time between catches, and a travel speed a person could manage."""
+    if usuario.ultima_captura_en and ahora - as_utc(usuario.ultima_captura_en) < timedelta(seconds=config.CATCH_COOLDOWN_SECONDS):
+        raise HTTPException(status_code=429, detail="Espera unos segundos antes de otra captura.")
+    comprobar_viaje(usuario, latitud, longitud, ahora)
+
+
+def comprobar_viaje(usuario: models.Usuario, latitud: float, longitud: float, ahora: datetime) -> None:
+    for momento, *lugar in (
+        (usuario.ultima_captura_en, usuario.ultima_captura_latitud, usuario.ultima_captura_longitud),
+        (usuario.ultima_confirmacion_en, usuario.ultima_confirmacion_latitud, usuario.ultima_confirmacion_longitud),
+    ):
+        if momento and ahora - as_utc(momento) < minimum_travel_time(distance_m(*lugar, latitud, longitud)):
+            raise HTTPException(status_code=409, detail="Estás demasiado lejos de tu último registro para haber llegado tan rápido.")
+
+
+def comprobar_precision(precision_m: float) -> None:
+    if precision_m > config.CATCH_MAX_ACCURACY_M:
+        raise HTTPException(status_code=422, detail="Tu ubicación no es lo bastante precisa. Sal a un lugar abierto e intenta otra vez.")
+
+
+@app.post("/capturas", response_model=schemas.CapturaResponse)
+@limiter.limit("10/minute")
+def capturar(
+    datos: schemas.CapturaCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
 ):
-    """Registra una nueva ubicación o foto para un animal que ya existe en el mapa."""
-    # 1. Verificar si el animal existe
-    animal_db = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).with_for_update().first()
-    if not animal_db:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El animal no existe.")
-
+    """The only way to add an animal or a sighting: a fresh photo taken near the animal."""
     ahora = datetime.now(timezone.utc)
+    comprobar_precision(datos.precision_m)
 
-    # 2. Crear el nuevo registro del evento
-    nuevo_avistamiento = models.Avistamiento(
-        id_animal=animal_db.id_animal,
+    # 1. Who is it?
+    animal = None
+    if datos.id_animal:
+        animal = bloquear_animal(db, datos.id_animal)
+        if not animal:
+            raise HTTPException(status_code=404, detail="El animal no existe.")
+        if not is_near((animal.ultima_latitud, animal.ultima_longitud), datos.latitud, datos.longitud, datos.precision_m):
+            # No distance in the answer: it would help locate the animal.
+            raise HTTPException(status_code=409, detail="Este animal no se ha visto cerca de aquí. Acércate o regístralo como nuevo.")
+        reciente = db.query(models.Avistamiento).filter(
+            models.Avistamiento.id_animal == animal.id_animal,
+            models.Avistamiento.id_usuario == current_user.id_usuario,
+            models.Avistamiento.fecha_creacion > ahora - timedelta(hours=config.SAME_ANIMAL_HOURS),
+        ).first()
+        if reciente:
+            raise HTTPException(status_code=409, detail="Ya capturaste a este animal hace poco. Vuelve más tarde.")
+    else:
+        if not datos.especie or not (datos.color_principal or "").strip():
+            raise HTTPException(status_code=422, detail="Elige la especie y el color del animal.")
+        if datos.raza and not is_valid_breed(datos.raza, datos.especie):
+            raise HTTPException(status_code=422, detail="Esa raza no corresponde a este animal.")
+
+    # 2. Could the player really be here now?
+    comprobar_ritmo(current_user, datos.latitud, datos.longitud, ahora)
+
+    # 3. Is the photo theirs, fresh and never used?
+    foto = db.query(models.Foto).filter(
+        models.Foto.url == datos.foto_url, models.Foto.id_usuario == current_user.id_usuario
+    ).first()
+    if not foto:
+        raise HTTPException(status_code=422, detail="Toma una foto del animal para capturarlo.")
+    if ahora - as_utc(foto.fecha_creacion) > timedelta(minutes=config.PHOTO_MAX_AGE_MINUTES):
+        raise HTTPException(status_code=409, detail="La foto ya no es reciente. Toma otra.")
+    if foto.usada or db.query(models.Foto).filter(models.Foto.huella == foto.huella, models.Foto.usada.is_(True)).first():
+        raise HTTPException(status_code=409, detail="Esa foto ya se usó en otra captura. Toma otra.")
+
+    # 4. Claim the turn and the photo. If another request got here first, the
+    #    values no longer match and nothing is saved, so parallel requests cannot cheat.
+    anterior = current_user.ultima_captura_en
+    turno = db.execute(
+        update(models.Usuario)
+        .where(
+            models.Usuario.id_usuario == current_user.id_usuario,
+            models.Usuario.ultima_captura_en.is_(None) if anterior is None else models.Usuario.ultima_captura_en == anterior,
+        )
+        .values(
+            ultima_captura_en=ahora,
+            ultima_captura_latitud=datos.latitud,
+            ultima_captura_longitud=datos.longitud,
+            puntos_totales=models.Usuario.puntos_totales + XP_POR_CAPTURA,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    foto_libre = turno.rowcount == 1 and db.execute(
+        update(models.Foto)
+        .where(models.Foto.id_foto == foto.id_foto, models.Foto.usada.is_(False))
+        .values(usada=True)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+    if not foto_libre:
+        db.rollback()
+        raise HTTPException(status_code=429, detail="Espera unos segundos antes de otra captura.")
+
+    # 5. Save it.
+    es_nuevo = animal is None
+    if es_nuevo:
+        animal = models.Animal(
+            id_descubridor=current_user.id_usuario,
+            nombre=(datos.nombre or "").strip() or None,
+            especie=datos.especie,
+            color_principal=datos.color_principal.strip(),
+            raza=datos.raza or None,
+            foto_principal=foto.url,
+            fecha_primer_avistamiento=ahora,
+            total_avistamientos=0,
+            fecha_ultimo_avistamiento=ahora,
+            ultima_latitud=datos.latitud,
+            ultima_longitud=datos.longitud,
+        )
+        db.add(animal)
+        db.flush()
+    raza_nueva = bool(animal.raza) and not db.query(models.Avistamiento).join(models.Animal).filter(
+        models.Avistamiento.id_usuario == current_user.id_usuario, models.Animal.raza == animal.raza
+    ).first()
+    avistamiento = models.Avistamiento(
+        id_animal=animal.id_animal,
         id_usuario=current_user.id_usuario,
         latitud=datos.latitud,
         longitud=datos.longitud,
-        descripcion=datos.descripcion,
-        foto_url=datos.foto_url,
-        fecha_creacion=ahora
+        descripcion=(datos.descripcion or "").strip(),
+        foto_url=foto.url,
+        fecha_creacion=ahora,
+        fecha_local=local_date(ahora, datos.zona_horaria),
     )
-    db.add(nuevo_avistamiento)
+    db.add(avistamiento)
+    animal.fecha_ultimo_avistamiento = ahora
+    animal.ultima_latitud = datos.latitud
+    animal.ultima_longitud = datos.longitud
+    animal.total_avistamientos = models.Animal.total_avistamientos + 1
+    db.flush()
 
-    # 3. Actualizar los datos desnormalizados del animal para el mapa
-    animal_db.fecha_ultimo_avistamiento = ahora
-    animal_db.ultima_latitud = datos.latitud
-    animal_db.ultima_longitud = datos.longitud
-    animal_db.total_avistamientos += 1
-
-    # 4. Otorgar XP al usuario por contribuir al seguimiento
-    current_user.puntos_totales += 5
-    actualizar_nivel_usuario(current_user, db)
-    evaluate_user_achievements(current_user, db)
-
-    # 5. Guardar transacción completa
+    # 6. Rewards.
+    db.refresh(current_user)
+    nivel_anterior = current_user.nivel_actual
+    actualizar_nivel_usuario(current_user)
+    previos = {clave for (clave,) in db.query(models.LogroUsuario.clave_logro).filter(
+        models.LogroUsuario.id_usuario == current_user.id_usuario
+    )}
+    logros = evaluate_user_achievements(current_user, db)
     commit_db(db)
-    db.refresh(nuevo_avistamiento)
+    db.refresh(animal)
+    db.refresh(avistamiento)
+    db.refresh(current_user)
 
     logger.info(
-        "Sighting created | user_id=%s | animal_id=%s | sighting_id=%s",
-        current_user.id_usuario,
-        animal_db.id_animal,
-        nuevo_avistamiento.id_avistamiento,
+        "Catch | user_id=%s | animal_id=%s | new=%s", current_user.id_usuario, animal.id_animal, es_nuevo
     )
-    return nuevo_avistamiento
+    return {
+        "animal": ver_animal(animal, current_user),
+        "avistamiento": ver_avistamiento(avistamiento, current_user),
+        "es_animal_nuevo": es_nuevo,
+        "raza_nueva": raza_nueva,
+        "raza_rara": animal.raza in RARE_BREED_IDS,
+        "xp_ganado": XP_POR_CAPTURA,
+        "puntos_totales": current_user.puntos_totales,
+        "nivel_actual": current_user.nivel_actual,
+        "subio_nivel": current_user.nivel_actual > nivel_anterior,
+        "logros_nuevos": [logro for logro in logros if logro["completado"] and logro["clave"] not in previos],
+    }
 
 @app.get("/usuarios/me/avistamientos", response_model=List[schemas.AvistamientoResponse])
 def obtener_mis_avistamientos(
@@ -643,24 +987,72 @@ def obtener_mis_avistamientos(
     current_user: models.Usuario = Depends(get_current_user),
 ):
     """The authenticated author's sightings; the owner is never supplied by the client."""
-    return db.query(models.Avistamiento).filter(
+    propios = db.query(models.Avistamiento).options(selectinload(models.Avistamiento.confirmaciones)).filter(
         models.Avistamiento.id_usuario == current_user.id_usuario
-    ).order_by(models.Avistamiento.fecha_creacion.desc()).all()
+    ).order_by(models.Avistamiento.fecha_creacion.desc())
+    return [ver_avistamiento(item, current_user) for item in propios]
+
+
+@app.get("/usuarios/me/actividad", response_model=List[schemas.ActividadItem])
+def obtener_mi_actividad(
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """What happened to this player, newest first: confirmations of their sightings,
+    other players seeing animals they had already found, and achievements."""
+    yo = current_user.id_usuario
+    confirmaciones = (
+        db.query(models.Confirmacion, models.Animal)
+        .join(models.Avistamiento, models.Avistamiento.id_avistamiento == models.Confirmacion.id_avistamiento)
+        .join(models.Animal, models.Animal.id_animal == models.Avistamiento.id_animal)
+        .filter(models.Avistamiento.id_usuario == yo)
+        .order_by(models.Confirmacion.fecha_confirmacion.desc()).limit(MAX_ACTIVIDAD)
+    )
+    mios = (
+        db.query(models.Avistamiento.id_animal, func.min(models.Avistamiento.fecha_creacion).label("primera"))
+        .filter(models.Avistamiento.id_usuario == yo).group_by(models.Avistamiento.id_animal).subquery()
+    )
+    de_otros = (
+        db.query(models.Avistamiento, models.Animal)
+        .join(mios, mios.c.id_animal == models.Avistamiento.id_animal)
+        .join(models.Animal, models.Animal.id_animal == models.Avistamiento.id_animal)
+        .filter(models.Avistamiento.id_usuario != yo, models.Avistamiento.fecha_creacion > mios.c.primera)
+        .order_by(models.Avistamiento.fecha_creacion.desc()).limit(MAX_ACTIVIDAD)
+    )
+    items = [{"tipo": "confirmacion", "fecha": fila.fecha_confirmacion, "animal": animal, "xp": fila.xp_autor} for fila, animal in confirmaciones]
+    items += [{"tipo": "avistamiento", "fecha": fila.fecha_creacion, "animal": animal} for fila, animal in de_otros]
+    definiciones = {item["id"]: item for item in ACHIEVEMENT_DEFINITIONS}
+    for logro in db.query(models.LogroUsuario).filter(models.LogroUsuario.id_usuario == yo):
+        if logro.clave_logro in definiciones:
+            definicion = definiciones[logro.clave_logro]
+            items.append({"tipo": "logro", "fecha": logro.fecha_desbloqueo, "clave": logro.clave_logro,
+                          "titulo": definicion["title"], "rareza": definicion["rarity"], "patitas": logro.puntos_otorgados})
+    for item in items:
+        item["fecha"] = as_utc(item["fecha"])
+        if item.get("animal"):
+            animal = item["animal"]
+            item["animal"] = {campo: getattr(animal, campo) for campo in schemas.AnimalActividad.model_fields}
+    return sorted(items, key=lambda item: item["fecha"], reverse=True)[:MAX_ACTIVIDAD]
 
 
 @app.get("/animales/{id_animal}/historial", response_model=List[schemas.AvistamientoResponse])
-def obtener_historial_animal(id_animal: UUID,db: Session = Depends(get_db)):
+def obtener_historial_animal(
+    id_animal: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
     """Obtiene toda la ruta y el historial cronológico de un animal."""
     animal_db = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).first()
     if not animal_db:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El animal no existe.")
 
     historial = db.query(models.Avistamiento)\
+        .options(selectinload(models.Avistamiento.confirmaciones))\
         .filter(models.Avistamiento.id_animal == id_animal)\
         .order_by(models.Avistamiento.fecha_creacion.desc())\
         .all()
 
-    return historial
+    return [ver_avistamiento(item, current_user) for item in historial]
 
 @app.delete("/avistamientos/{id_avistamiento}")
 def eliminar_avistamiento(
@@ -676,6 +1068,7 @@ def eliminar_avistamiento(
       - Si no quedan avistamientos, elimina el pin vacío del animal.
       - Revierte el XP otorgado en su día: -5 al autor y -1 a cada usuario cuya
         confirmación se borra en cascada (consistente con DELETE /confirmar).
+      - Retira los logros, y sus Patitas, que el autor ya no cumple.
       - Recalcula los campos desnormalizados del animal (total y última
         ubicación/fecha) a partir de los avistamientos restantes.
     """
@@ -692,48 +1085,15 @@ def eliminar_avistamiento(
         )
 
     id_animal = avistamiento.id_animal
-
-    # Serialize additions/deletions for this animal before deciding whether its pin is empty.
-    animal_db = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).with_for_update().first()
-    avistamiento = db.query(models.Avistamiento).filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
-    if not animal_db or not avistamiento:
+    fotos = quitar_avistamiento(avistamiento, db)
+    if fotos is None:
         raise HTTPException(status_code=404, detail="Avistamiento no encontrado.")
-
-    # 3. Revertir el XP de cada confirmación que se borrará en cascada.
-    confirmaciones = db.query(models.Confirmacion)\
-        .filter(models.Confirmacion.id_avistamiento == id_avistamiento).all()
-    for confirmacion in confirmaciones:
-        confirmador = confirmacion.usuario
-        if confirmador:
-            confirmador.puntos_totales = max(0, confirmador.puntos_totales - 1)
-            actualizar_nivel_usuario(confirmador, db)
-
-    # 4. Revertir el XP que se otorgó al autor por crear este avistamiento.
-    author = avistamiento.usuario
-    author.puntos_totales = max(0, author.puntos_totales - 5)
-    actualizar_nivel_usuario(author, db)
-
-    # 5. Borrar el avistamiento (sus confirmaciones caen por cascade) y persistir.
-    db.delete(avistamiento)
-    db.flush()
-
-    # 6. Recalcular los datos desnormalizados del animal con lo que queda.
-    restantes = db.query(models.Avistamiento)\
-        .filter(models.Avistamiento.id_animal == id_animal)\
-        .order_by(models.Avistamiento.fecha_creacion.desc())\
-        .all()
-    if animal_db and restantes:
-        mas_reciente = restantes[0]
-        animal_db.total_avistamientos = len(restantes)
-        animal_db.fecha_ultimo_avistamiento = mas_reciente.fecha_creacion
-        animal_db.ultima_latitud = mas_reciente.latitud
-        animal_db.ultima_longitud = mas_reciente.longitud
-        animal_db.fecha_primer_avistamiento = restantes[-1].fecha_creacion
-    animal_eliminado = not restantes
+    animal_eliminado = db.query(models.Animal).filter(models.Animal.id_animal == id_animal).first() is None
+    cerrar_reportes(db, "avistamiento", id_avistamiento, "eliminado")
     if animal_eliminado:
-        db.delete(animal_db)
-
+        cerrar_reportes(db, "animal", id_animal, "eliminado")
     commit_db(db)
+    borrar_fotos(fotos, db)
 
     logger.info(
         "Sighting deleted | user_id=%s | sighting_id=%s | animal_id=%s",
@@ -749,34 +1109,43 @@ def eliminar_avistamiento(
 @app.post("/avistamientos/{id_avistamiento}/confirmar", response_model=schemas.ConfirmacionResponse)
 def confirmar_avistamiento(
     id_avistamiento: UUID,
+    datos: schemas.ConfirmacionCreate,
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
+    """Vouches for another player's sighting from nearby. Both players get XP."""
+    ahora = datetime.now(timezone.utc)
+    comprobar_precision(datos.precision_m)
+    no_existe = HTTPException(status_code=404, detail="Avistamiento no encontrado.")
     avistamiento = db.query(models.Avistamiento).filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
+    if not avistamiento or not bloquear_animal(db, avistamiento.id_animal):
+        raise no_existe
+    # Read again now that nothing else can delete or confirm it.
+    avistamiento = db.query(models.Avistamiento).populate_existing().filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
     if not avistamiento:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avistamiento no encontrado.")
+        raise no_existe
+    if avistamiento.id_usuario == current_user.id_usuario:
+        raise HTTPException(status_code=400, detail="No puedes confirmar tu propio avistamiento.")
+    if db.query(models.Confirmacion).filter(
+        models.Confirmacion.id_usuario == current_user.id_usuario, models.Confirmacion.id_avistamiento == id_avistamiento
+    ).first():
+        raise HTTPException(status_code=400, detail="Ya has confirmado este avistamiento.")
+    if not is_near((avistamiento.latitud, avistamiento.longitud), datos.latitud, datos.longitud, datos.precision_m):
+        # No distance in the answer: it would help locate the animal.
+        raise HTTPException(status_code=409, detail="Acércate al lugar del avistamiento para confirmarlo.")
 
-    if str(avistamiento.id_usuario) == str(current_user.id_usuario):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No puedes confirmar tu propio avistamiento.")
-
-    confirmacion_existente = db.query(models.Confirmacion).filter(
-        models.Confirmacion.id_usuario == current_user.id_usuario,
-        models.Confirmacion.id_avistamiento == id_avistamiento
-    ).first()
-
-    if confirmacion_existente:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ya has confirmado este avistamiento.")
-
+    usuarios = lock_users(db, [current_user.id_usuario, avistamiento.id_usuario])
+    yo = usuarios[current_user.id_usuario]
+    comprobar_viaje(yo, datos.latitud, datos.longitud, ahora)
+    yo.ultima_confirmacion_en = ahora
+    yo.ultima_confirmacion_latitud = datos.latitud
+    yo.ultima_confirmacion_longitud = datos.longitud
+    cambiar_xp(yo, XP_POR_CONFIRMAR)
+    cambiar_xp(usuarios[avistamiento.id_usuario], XP_POR_CONFIRMAR)
     nueva_confirmacion = models.Confirmacion(
-        id_usuario=current_user.id_usuario,
-        id_avistamiento=avistamiento.id_avistamiento
+        id_usuario=yo.id_usuario, id_avistamiento=id_avistamiento, xp_autor=XP_POR_CONFIRMAR
     )
     db.add(nueva_confirmacion)
-
-    current_user.puntos_totales += 1
-    actualizar_nivel_usuario(current_user, db)
-    evaluate_user_achievements(current_user, db)
-
     commit_db(db)
     db.refresh(nueva_confirmacion)
     logger.info(
@@ -792,36 +1161,231 @@ def eliminar_confirmacion(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    confirmacion = db.query(models.Confirmacion).filter(
-        models.Confirmacion.id_usuario == current_user.id_usuario,
-        models.Confirmacion.id_avistamiento == id_avistamiento
-    ).first()
-
-    if not confirmacion:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No tienes una confirmación registrada para este avistamiento.")
-
-    db.delete(confirmacion)
-
-    current_user.puntos_totales = max(0, current_user.puntos_totales - 1)
-    actualizar_nivel_usuario(current_user, db)
-
+    if not quitar_confirmacion(current_user.id_usuario, id_avistamiento, db):
+        raise HTTPException(status_code=404, detail="No tienes una confirmación registrada para este avistamiento.")
     commit_db(db)
     return {"mensaje": "Confirmación retirada exitosamente."}
 
 @app.get("/avistamientos/{id_avistamiento}/confirmaciones", response_model=schemas.ListaConfirmacionesResponse)
-def obtener_confirmaciones(id_avistamiento: UUID,db: Session = Depends(get_db)):
+def obtener_confirmaciones(
+    id_avistamiento: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
     avistamiento = db.query(models.Avistamiento).filter(models.Avistamiento.id_avistamiento == id_avistamiento).first()
     if not avistamiento:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avistamiento no encontrado.")
 
     confirmaciones = db.query(models.Confirmacion).filter(models.Confirmacion.id_avistamiento == id_avistamiento).all()
     
-    usuarios_que_confirmaron = [conf.usuario for conf in confirmaciones]
-
     return {
         "cantidad_total": len(confirmaciones),
-        "usuarios": usuarios_que_confirmaron
+        "confirmado_por_mi": any(c.id_usuario == current_user.id_usuario for c in confirmaciones),
     }
+
+
+# ==========================================
+# TIENDA DE PATITAS
+# ==========================================
+def ver_tienda(usuario: models.Usuario, db: Session) -> dict:
+    compras = {articulo for (articulo,) in db.query(models.Compra.articulo).filter(models.Compra.id_usuario == usuario.id_usuario)}
+    return {
+        "patitas": usuario.patitas,
+        "avatar": usuario.avatar,
+        "marco": usuario.marco,
+        "articulos": [{**articulo, "comprado": articulo["id"] in compras} for articulo in SHOP_ITEMS],
+    }
+
+
+@app.get("/tienda", response_model=schemas.TiendaResponse)
+def obtener_tienda(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
+    return ver_tienda(current_user, db)
+
+
+@app.post("/tienda/{articulo}/comprar", response_model=schemas.TiendaResponse)
+def comprar_articulo(articulo: str, db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
+    """Buys an item and puts it on."""
+    datos = SHOP_ITEMS_BY_ID.get(articulo)
+    if not datos:
+        raise HTTPException(status_code=404, detail="Ese artículo no existe.")
+    ya_comprado = HTTPException(status_code=409, detail="Ya tienes este artículo.")
+    if db.query(models.Compra).filter(models.Compra.id_usuario == current_user.id_usuario, models.Compra.articulo == articulo).first():
+        raise ya_comprado
+    # The balance is checked inside the UPDATE, so parallel purchases cannot overspend.
+    pago = db.execute(
+        update(models.Usuario)
+        .where(
+            models.Usuario.id_usuario == current_user.id_usuario,
+            models.Usuario.puntos_logros - models.Usuario.patitas_gastadas >= datos["precio"],
+        )
+        .values(patitas_gastadas=models.Usuario.patitas_gastadas + datos["precio"], **{datos["tipo"]: articulo})
+        .execution_options(synchronize_session=False)
+    )
+    if pago.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No tienes suficientes Patitas.")
+    db.add(models.Compra(id_usuario=current_user.id_usuario, articulo=articulo, precio=datos["precio"]))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # The same item was bought by a parallel request; this payment is undone.
+        db.rollback()
+        raise ya_comprado from exc
+    db.refresh(current_user)
+    return ver_tienda(current_user, db)
+
+
+@app.put("/usuarios/me/apariencia", response_model=schemas.TiendaResponse)
+def equipar_articulo(
+    datos: schemas.EquiparArticulo, db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)
+):
+    if datos.articulo:
+        comprado = db.query(models.Compra).filter(
+            models.Compra.id_usuario == current_user.id_usuario, models.Compra.articulo == datos.articulo
+        ).first()
+        if not comprado or SHOP_ITEMS_BY_ID.get(datos.articulo, {}).get("tipo") != datos.tipo:
+            raise HTTPException(status_code=409, detail="Primero compra este artículo.")
+    setattr(current_user, datos.tipo, datos.articulo or None)
+    commit_db(db)
+    db.refresh(current_user)
+    return ver_tienda(current_user, db)
+
+
+# ==========================================
+# REPORTES Y MODERACIÓN
+# ==========================================
+MODELO_REPORTADO = {
+    "animal": (models.Animal, models.Animal.id_animal),
+    "avistamiento": (models.Avistamiento, models.Avistamiento.id_avistamiento),
+}
+
+
+def buscar_reportado(db: Session, tipo: str, id_objeto: UUID):
+    modelo, clave = MODELO_REPORTADO[tipo]
+    return db.query(modelo).filter(clave == id_objeto).first()
+
+
+def get_admin(current_user: models.Usuario = Depends(get_current_user)) -> models.Usuario:
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Solo para administradores.")
+    return current_user
+
+
+@app.post("/reportes", response_model=schemas.MensajeResponse)
+@limiter.limit("10/minute")
+def crear_reporte(
+    datos: schemas.ReporteCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """Players never learn who made a sighting, so reporting it is also how they report its author."""
+    objeto = buscar_reportado(db, datos.tipo, datos.id_objeto)
+    if not objeto:
+        raise HTTPException(status_code=404, detail="Eso ya no existe.")
+    if datos.tipo == "avistamiento" and objeto.id_usuario == current_user.id_usuario:
+        raise HTTPException(status_code=400, detail="Este avistamiento es tuyo. Puedes eliminarlo.")
+    db.add(models.Reporte(
+        id_usuario=current_user.id_usuario, tipo=datos.tipo, id_objeto=datos.id_objeto,
+        motivo=datos.motivo, detalle=datos.detalle.strip(),
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya enviaste un reporte sobre esto.") from exc
+    logger.info("Report created | kind=%s | object_id=%s", datos.tipo, datos.id_objeto)
+    return {"mensaje": "Gracias. Un moderador lo revisará."}
+
+
+@app.get("/moderacion/reportes", response_model=List[schemas.CasoModeracion])
+def obtener_reportes(db: Session = Depends(get_db), admin: models.Usuario = Depends(get_admin)):
+    """Pending reports, one entry per animal or sighting, the most reported first."""
+    casos: dict = {}
+    for reporte in db.query(models.Reporte).filter(models.Reporte.estado == "pendiente").order_by(models.Reporte.fecha_creacion):
+        casos.setdefault((reporte.tipo, reporte.id_objeto), []).append(reporte)
+    respuesta = []
+    for (tipo, id_objeto), reportes in casos.items():
+        objeto = buscar_reportado(db, tipo, id_objeto)
+        if not objeto:
+            continue
+        animal = objeto if tipo == "animal" else objeto.animal
+        autor = animal.descubridor if tipo == "animal" else objeto.usuario
+        respuesta.append({
+            "tipo": tipo,
+            "id_objeto": id_objeto,
+            "id_animal": animal.id_animal,
+            "animal": animal.nombre or f"{animal.especie.value} · {animal.color_principal}",
+            "foto_url": animal.foto_principal if tipo == "animal" else objeto.foto_url,
+            "descripcion": "" if tipo == "animal" else objeto.descripcion,
+            "autor": autor.username,
+            "autor_es_admin": autor.is_admin,
+            "total_avistamientos": animal.total_avistamientos,
+            "reportes": reportes,
+        })
+    return sorted(respuesta, key=lambda caso: -len(caso["reportes"]))
+
+
+@app.post("/moderacion/{tipo}/{id_objeto}", response_model=schemas.MensajeResponse)
+def decidir_reporte(
+    tipo: schemas.TipoReporte,
+    id_objeto: UUID,
+    datos: schemas.DecisionModeracion,
+    db: Session = Depends(get_db),
+    admin: models.Usuario = Depends(get_admin),
+):
+    """Settles every pending report about one animal or sighting.
+
+    "eliminar" removes it; "bloquear" also blocks its author.
+    """
+    objeto = buscar_reportado(db, tipo, id_objeto)
+    if not objeto:
+        raise HTTPException(status_code=404, detail="Eso ya no existe.")
+    pendiente = db.query(models.Reporte).filter(
+        models.Reporte.tipo == tipo, models.Reporte.id_objeto == id_objeto, models.Reporte.estado == "pendiente"
+    ).first()
+    if not pendiente:
+        raise HTTPException(status_code=409, detail="Ese reporte ya se resolvió.")
+    if datos.accion == "descartar":
+        cerrar_reportes(db, tipo, id_objeto, "descartado")
+        commit_db(db)
+        return {"mensaje": "Reporte descartado."}
+
+    autor = objeto.descubridor if tipo == "animal" else objeto.usuario
+    if datos.accion == "bloquear":
+        if autor.is_admin:
+            raise HTTPException(status_code=409, detail="No se puede bloquear a un administrador.")
+        autor.bloqueado = True
+        # Ends every open session.
+        autor.version_token = (autor.version_token or 0) + 1
+
+    cerrar_reportes(db, tipo, id_objeto, "bloqueado" if datos.accion == "bloquear" else "eliminado")
+    id_animal = objeto.id_animal
+    fotos = set()
+    for avistamiento in list(objeto.avistamientos) if tipo == "animal" else [objeto]:
+        cerrar_reportes(db, "avistamiento", avistamiento.id_avistamiento, "eliminado")
+        fotos |= quitar_avistamiento(avistamiento, db) or set()
+    if not buscar_reportado(db, "animal", id_animal):
+        cerrar_reportes(db, "animal", id_animal, "eliminado")
+    commit_db(db)
+    borrar_fotos(fotos, db)
+    logger.info("Moderation | admin_id=%s | kind=%s | object_id=%s | action=%s", admin.id_usuario, tipo, id_objeto, datos.accion)
+    return {"mensaje": "Contenido eliminado y jugador bloqueado." if datos.accion == "bloquear" else "Contenido eliminado."}
+
+
+@app.get("/moderacion/bloqueados", response_model=List[schemas.UsuarioBloqueado])
+def obtener_bloqueados(db: Session = Depends(get_db), admin: models.Usuario = Depends(get_admin)):
+    return db.query(models.Usuario).filter(models.Usuario.bloqueado.is_(True)).order_by(models.Usuario.username).all()
+
+
+@app.delete("/moderacion/bloqueados/{id_usuario}", response_model=schemas.MensajeResponse)
+def desbloquear_usuario(id_usuario: UUID, db: Session = Depends(get_db), admin: models.Usuario = Depends(get_admin)):
+    usuario = db.query(models.Usuario).filter(models.Usuario.id_usuario == id_usuario).first()
+    if not usuario:
+        raise HTTPException(status_code=404, detail="El usuario no existe.")
+    usuario.bloqueado = False
+    commit_db(db)
+    return {"mensaje": "Jugador desbloqueado."}
 
 
 # ==========================================

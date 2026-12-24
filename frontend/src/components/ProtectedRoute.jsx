@@ -16,7 +16,7 @@ function ProtectedRoute({ children }) {
   if (userLoading && !currentUser) {
     return (
       <main className="auth-screen">
-        <StatusPanel message={t("Verificando sesion...")} />
+        <StatusPanel message={t("Verificando sesión...")} />
       </main>
     );
   }

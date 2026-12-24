@@ -4,7 +4,7 @@ import Icon from "../Icon";
 import UnknownBreedCard from "./UnknownBreedCard";
 
 function BreedCard({ category, entry }) {
-  const { t, dateTime } = useTranslation();
+  const { t, count, dateTime } = useTranslation();
   const to = `/codex/bestiary/${category}/${entry.id}`;
 
   if (!entry.discovered) {
@@ -20,7 +20,7 @@ function BreedCard({ category, entry }) {
       )}
       <span>
         <strong>{t(entry.breed.displayName)}</strong>
-        <small>{entry.totalSightings}{" "}{t("avistamientos")}</small>
+        <small>{count(entry.totalSightings, "avistamiento", "avistamientos")}</small>
         <small>{t("Primer registro")}{" "}{dateTime(entry.firstSightingAt).date}</small>
       </span>
       <Icon name="chevronRight" />

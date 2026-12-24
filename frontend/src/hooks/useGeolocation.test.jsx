@@ -65,16 +65,23 @@ describe("useGeolocation", () => {
     vi.restoreAllMocks();
   });
 
-  it("asks iOS users to start GPS from a tap instead of auto-locating on mount", async () => {
+  it("waits for a tap on iOS instead of auto-locating on mount", async () => {
     mockAppleMobile();
     const getCurrentPosition = mockGeolocation((resolve) => resolve(successPosition));
-
-    const { result } = renderHook(() => useGeolocation());
-
-    await waitFor(() => {
-      expect(result.current.locationHint).toContain("En iPhone toca Localizar");
-    });
+    renderHook(() => useGeolocation());
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 10); }); });
     expect(getCurrentPosition).not.toHaveBeenCalled();
+  });
+
+  it("asks for a precise, recent reading for a catch, even on iOS", async () => {
+    mockAppleMobile();
+    const getCurrentPosition = mockGeolocation((resolve) => resolve({ coords: { ...successPosition.coords, accuracy: 12 } }));
+    const { result } = renderHook(() => useGeolocation({ auto: false }));
+    let position;
+    await act(async () => { position = await result.current.locate({ fresh: true }); });
+    expect(position).toEqual({ accuracy: 12, latitude: "4.711000", longitude: "-74.072100" });
+    expect(getCurrentPosition.mock.calls[0][2]).toMatchObject({ enableHighAccuracy: true, maximumAge: 5000 });
+    expect(result.current.accuracy).toBe(12);
   });
 
   it("keeps auto-location enabled on non-iOS devices", async () => {
@@ -113,7 +120,7 @@ describe("useGeolocation", () => {
     expect(result.current.locationError).toBe("");
   });
 
-  it("shows a manual-coordinate fallback when geolocation is denied", async () => {
+  it("explains how to allow location when geolocation is denied", async () => {
     mockGeolocation((resolve, reject) => reject({ code: 1 }));
 
     const { result } = renderHook(() => useGeolocation({ auto: false }));
@@ -123,8 +130,7 @@ describe("useGeolocation", () => {
     });
 
     expect(result.current.coordinates).toEqual({ latitude: "", longitude: "" });
-    expect(result.current.locationError).toContain("Permiso de ubicacion denegado");
-    expect(result.current.locationHint).toContain("latitud y longitud");
+    expect(result.current.locationError).toContain("Permiso de ubicación denegado");
   });
 
   it("still attempts GPS on an insecure context and explains HTTPS only when it fails", async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, clearToken, getToken, setToken } from "./api";
+import { ApiError, api, clearToken, getToken, setToken, tokenNeedsRenewal } from "./api";
 
 function response(payload, status = 200) {
   return {
@@ -22,6 +22,14 @@ describe("api client", () => {
     pending.resolve(response({ detail: "Expired" }, 401));
     await expect(request).rejects.toBeInstanceOf(ApiError);
     expect(getToken()).toBe("new-session");
+  });
+  it("renews sessions older than a day", () => {
+    const token = (payload) => `x.${window.btoa(JSON.stringify(payload)).replace(/=+$/, "")}.y`;
+    const now = Date.now();
+    expect(tokenNeedsRenewal(token({ iat: now / 1000 - 3600 }), now)).toBe(false);
+    expect(tokenNeedsRenewal(token({ iat: now / 1000 - 90000 }), now)).toBe(true);
+    expect(tokenNeedsRenewal(token({ sub: "ana" }), now)).toBe(true);
+    expect(tokenNeedsRenewal("not-a-token", now)).toBe(false);
   });
   beforeEach(() => {
     clearToken();
@@ -98,27 +106,13 @@ describe("api client", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(response({}));
     const animalId = "animal-uuid";
     const sightingId = "sighting-uuid";
-    const animalPayload = {
-      nombre: "Milo",
-      especie: "Gato",
-      color_principal: "Negro",
-      latitud: 4.711,
-      longitud: -74.0721,
-      foto_principal: "/uploads/cat.jpg",
-      descripcion: "",
-    };
-    const sightingPayload = {
-      latitud: 4.712,
-      longitud: -74.073,
-      descripcion: "",
-      foto_url: null,
-    };
+    const catchPayload = { foto_url: "/uploads/cat.jpg", id_animal: animalId, latitud: 4.712, longitud: -74.073, precision_m: 12 };
 
     await api.listAnimals();
     await api.listAchievements();
     await api.getAnimal(animalId);
-    await api.createAnimal(animalPayload);
-    await api.addSighting(animalId, sightingPayload);
+    await api.getCatchRules();
+    await api.catchAnimal(catchPayload);
     await api.getAnimalHistory(animalId);
     await api.confirmSighting(sightingId);
     await api.unconfirmSighting(sightingId);
@@ -133,18 +127,17 @@ describe("api client", () => {
     }));
 
     expect(calls).toMatchObject([
-      { method: "GET", url: "http://127.0.0.1:8000/animales/" },
+      { auth: "Bearer token-123", method: "GET", url: "http://127.0.0.1:8000/animales/" },
       { auth: "Bearer token-123", method: "GET", url: "http://127.0.0.1:8000/usuarios/me/logros" },
-      { method: "GET", url: `http://127.0.0.1:8000/animales/${animalId}` },
-      { auth: "Bearer token-123", method: "POST", url: "http://127.0.0.1:8000/animales/" },
-      { auth: "Bearer token-123", method: "POST", url: `http://127.0.0.1:8000/animales/${animalId}/avistamientos` },
-      { method: "GET", url: `http://127.0.0.1:8000/animales/${animalId}/historial` },
+      { auth: "Bearer token-123", method: "GET", url: `http://127.0.0.1:8000/animales/${animalId}` },
+      { auth: "Bearer token-123", method: "GET", url: "http://127.0.0.1:8000/capturas/reglas" },
+      { auth: "Bearer token-123", method: "POST", url: "http://127.0.0.1:8000/capturas" },
+      { auth: "Bearer token-123", method: "GET", url: `http://127.0.0.1:8000/animales/${animalId}/historial` },
       { auth: "Bearer token-123", method: "POST", url: `http://127.0.0.1:8000/avistamientos/${sightingId}/confirmar` },
       { auth: "Bearer token-123", method: "DELETE", url: `http://127.0.0.1:8000/avistamientos/${sightingId}/confirmar` },
-      { method: "GET", url: `http://127.0.0.1:8000/avistamientos/${sightingId}/confirmaciones` },
+      { auth: "Bearer token-123", method: "GET", url: `http://127.0.0.1:8000/avistamientos/${sightingId}/confirmaciones` },
       { auth: "Bearer token-123", method: "DELETE", url: `http://127.0.0.1:8000/avistamientos/${sightingId}` },
     ]);
-    expect(JSON.parse(calls[3].body)).toEqual(animalPayload);
-    expect(JSON.parse(calls[4].body)).toEqual(sightingPayload);
+    expect(JSON.parse(calls[4].body)).toEqual(catchPayload);
   });
 });

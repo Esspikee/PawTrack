@@ -5,13 +5,15 @@ import AppShell from "../components/AppShell";
 import HeartOrnament from "../components/HeartOrnament";
 import Icon from "../components/Icon";
 import PetAvatar from "../components/PetAvatar";
+import PlaceMap from "../components/PlaceMap";
 import PixelButton from "../components/PixelButton";
+import ReportButton from "../components/ReportButton";
 import StatusPanel from "../components/StatusPanel";
 import TopBar from "../components/TopBar";
 import { usePawTrack } from "../context/usePawTrack";
 
 function AnimalDetail() {
-  const { t, relativeTime, animalName } = useTranslation();
+  const { t, count, relativeTime, animalName } = useTranslation();
   const { animalId } = useParams();
   const { loadAnimalDetail } = usePawTrack();
   const [animal, setAnimal] = useState(null);
@@ -48,25 +50,30 @@ function AnimalDetail() {
         </div>
         <div className="detail-title">
           <span><strong>{animalName(animal)}</strong><small>ID {animal.id.slice(0, 8)}</small></span>
-          <span className="sighting-pill"><Icon name="mapPin" size={14} />{animal.sightings}{" "}{t("avistamientos")}</span>
+          <span className="sighting-pill"><Icon name="mapPin" size={14} />{count(animal.sightings, "avistamiento", "avistamientos")}</span>
         </div>
       </section>
 
       <section className="detail-copy">
         <div className="two-col">
-          <span><small>{t("Ultima ubicacion")}</small><strong>{animal.lastSeen}</strong></span>
+          <span><small>{t("Raza")}</small><strong>{animal.breed ? t(animal.breed) : t("Raza sin identificar")}</strong></span>
+          <span><small>{t("Color principal")}</small><strong>{animal.color}</strong></span>
           <span><small>{t("Actualizado")}</small><strong>{relativeTime(animal.lastSeenAt)}</strong></span>
         </div>
-        <span><small>{t("Descripcion reciente")}</small><p>{animal.description}</p></span>
+        <span><small>{t("Descripción reciente")}</small><p>{animal.description || t("Sin descripción disponible.")}</p></span>
         <span><small>{t("Confirmaciones")}</small><p>{animal.confirmations}</p></span>
       </section>
 
+      <section className="detail-place"><h2>{t("Dónde se vio")}</h2><PlaceMap place={animal} /></section>
+
       <div className="stack-actions">
-        <PixelButton className="full-width" to={`/report/${animal.id}`}>{t("Reportar avistamiento")}</PixelButton>
+        <PixelButton className="full-width" to={`/catch/${animal.id}`}>{t("Lo veo ahora")}</PixelButton>
         <PixelButton className="full-width" to={`/animals/${animal.id}/history`} variant="secondary">{t("Ver historial")}</PixelButton>
+        {animal.isDiscoverer && <PixelButton className="full-width" to={`/animals/${animal.id}/edit`} variant="secondary">{t("Editar animal")}</PixelButton>}
       </div>
 
       <Link className="inline-action" to="/animals">{t("Ver otros animales")}</Link>
+      <ReportButton key={animal.id} type="animal" id={animal.id} label="Reportar este animal" />
     </AppShell>
   );
 }

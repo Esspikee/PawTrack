@@ -1,11 +1,5 @@
 import { BREEDS, CAT_BREEDS, DOG_BREEDS } from "../data/breeds";
-import breedAliases from "../data/breedAliases.json";
 import { parseBackendDate } from "./dataMappers";
-
-const typeToSpecies = {
-  cat: "Gato",
-  dog: "Perro",
-};
 
 export function normalizeCodexText(value) {
   return String(value ?? "")
@@ -16,83 +10,38 @@ export function normalizeCodexText(value) {
     .trim();
 }
 
-function textMatchesBreed(value, breed) {
-  const normalizedValue = normalizeCodexText(value);
-  if (!normalizedValue) return false;
+const time = (sighting) => parseBackendDate(sighting.createdAt).getTime();
 
-  const aliases = [breed.displayName, breed.id, ...(breedAliases[breed.id] ?? [])];
-  return aliases.some((alias) => {
-    const normalizedAlias = normalizeCodexText(alias);
-    return normalizedAlias && ` ${normalizedValue} `.includes(` ${normalizedAlias} `);
-  });
+// One card per animal the player has caught, most recent first. `sightings` are
+// the player's own; the photo on the card is always one they took.
+export function buildCaughtAnimals({ animals = [], sightings = [] } = {}) {
+  const byId = new Map(animals.map((animal) => [animal.id, animal]));
+  const groups = new Map();
+  for (const sighting of sightings) {
+    const animal = byId.get(sighting.animalId);
+    if (!animal) continue;
+    if (!groups.has(animal.id)) groups.set(animal.id, { animal, id: animal.id, sightings: [] });
+    groups.get(animal.id).sightings.push(sighting);
+  }
+  return [...groups.values()].map((entry) => {
+    const ordered = entry.sightings.sort((a, b) => time(a) - time(b));
+    return { ...entry, photoUrl: ordered.findLast((item) => item.photoUrl)?.photoUrl ?? null, sightings: ordered };
+  }).sort((a, b) => time(b.sightings.at(-1)) - time(a.sightings.at(-1)));
 }
 
-export function animalMatchesBreed(animal, sighting, breed) {
-  if (animal.species !== typeToSpecies[breed.animalType]) return false;
-
-  const searchableFields = [
-    animal.breed,
-    animal.color,
-    animal.customName,
-    animal.name,
-    animal.raw?.color_principal,
-    animal.raw?.nombre,
-    sighting?.description,
-    sighting?.raw?.descripcion,
-  ];
-
-  return searchableFields.some((field) => textMatchesBreed(field, breed));
-}
-
-function sortSightingsByDate(sightings, direction = "asc") {
-  return [...sightings].sort((a, b) => {
-    const first = parseBackendDate(a.sighting.createdAt).getTime();
-    const second = parseBackendDate(b.sighting.createdAt).getTime();
-    return direction === "asc" ? first - second : second - first;
-  });
-}
-
-export function buildBreedEntries({
-  animals = [],
-  breedList = [],
-  currentUserId,
-  historiesByAnimalId = {},
-} = {}) {
+export function buildBreedEntries({ breedList = [], caught = [] } = {}) {
   return breedList.map((breed) => {
-    const matches = [];
-
-    for (const animal of animals) {
-      const history = historiesByAnimalId[animal.id] ?? animal.history ?? [];
-      for (const sighting of history) {
-        if (sighting.userId !== currentUserId) continue;
-        if (animalMatchesBreed(animal, sighting, breed)) {
-          matches.push({ animal, sighting });
-        }
-      }
-    }
-
-    if (matches.length === 0) {
-      return {
-        animalType: breed.animalType,
-        breed,
-        discovered: false,
-        id: breed.id,
-      };
-    }
-
-    const first = sortSightingsByDate(matches, "asc")[0];
-    const recent = sortSightingsByDate(matches, "desc")[0];
-
+    const matches = caught.filter((entry) => entry.animal.breedId === breed.id).flatMap((entry) => entry.sightings);
+    const base = { animalType: breed.animalType, breed, discovered: matches.length > 0, id: breed.id };
+    if (!matches.length) return base;
+    matches.sort((a, b) => time(a) - time(b));
+    const first = matches[0];
+    const recent = matches.at(-1);
     return {
-      animalType: breed.animalType,
-      breed,
-      discovered: true,
-      firstPhotoUrl: first.sighting.photoUrl || first.animal.photoUrl,
-      firstSightingAt: first.sighting.createdAt,
-      firstSightingDate: first.sighting.date,
-      id: breed.id,
-      recentDescription: recent.sighting.description,
-      recentLocation: recent.sighting.location,
+      ...base,
+      firstPhotoUrl: matches.find((item) => item.photoUrl)?.photoUrl ?? null,
+      firstSightingAt: first.createdAt,
+      recentDescription: recent.description,
       totalSightings: matches.length,
     };
   });
@@ -108,24 +57,16 @@ export function getProgress(entries) {
   };
 }
 
-export function buildCodex({ animals = [], currentUserId, historiesByAnimalId = {} } = {}) {
-  const dogs = buildBreedEntries({
-    animals,
-    breedList: DOG_BREEDS,
-    currentUserId,
-    historiesByAnimalId,
-  });
-  const cats = buildBreedEntries({
-    animals,
-    breedList: CAT_BREEDS,
-    currentUserId,
-    historiesByAnimalId,
-  });
+export function buildCodex({ animals = [], sightings = [] } = {}) {
+  const caught = buildCaughtAnimals({ animals, sightings });
+  const dogs = buildBreedEntries({ breedList: DOG_BREEDS, caught });
+  const cats = buildBreedEntries({ breedList: CAT_BREEDS, caught });
   const all = [...dogs, ...cats];
 
   return {
     all,
     cats,
+    caught,
     dogs,
     overallProgress: getProgress(all),
     progressByType: {

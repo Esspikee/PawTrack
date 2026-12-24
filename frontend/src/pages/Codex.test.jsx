@@ -41,7 +41,7 @@ it("chooses the closest visible goal and keeps hidden achievement details privat
     { ...base, id: "secret", label: "Secret title", detail: "Secret condition", hidden: true, progress: 99 },
   ]);
   await waitFor(() => expect(loadAchievements).toHaveBeenCalled());
-  expect(screen.getByText("1 desbloqueados")).toBeTruthy();
+  expect(screen.getByText("1 desbloqueado")).toBeTruthy();
   expect(screen.getByText("12 Patitas")).toBeTruthy();
   expect(screen.getByText("Explorador").closest("article").className).toContain("featured-achievement");
   expect(screen.getByLabelText("Completado")).toBeTruthy();

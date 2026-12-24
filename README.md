@@ -1,9 +1,9 @@
 # PawTrack — Backend API
 
 PawTrack is a community app for tracking neighborhood stray and wildlife animals
-(cats and dogs, for now). Users register an **animal** they spot, log new
-**sightings** of that same animal over time, **confirm** other people's sightings,
-and earn **XP / levels** for participating.
+(cats and dogs, for now). Players **catch** an animal by photographing it while they
+are next to it, catch the same animal again over time, **confirm** other people's
+sightings, and earn **XP / levels** for participating.
 
 This repository contains the **FastAPI backend** and the **React/Vite web frontend**
 in `frontend/`. The frontend talks to the API over HTTP. A production frontend
@@ -23,7 +23,25 @@ Administrators (`usuarios.is_admin`, assigned directly by the server operator)
 can also delete other users' sightings from animal history. Registration cannot
 grant this permission. Deletion reverses the original author's XP.
 Deleting an animal's last sighting also removes its empty map pin; the UI asks
-for confirmation before deletion.
+for confirmation before deletion. Achievements the author no longer meets are
+taken back with their Patitas, and the photo file is deleted.
+
+- **Reports.** Players report an animal or a sighting. Administrators settle
+  reports under **Configuración → Revisar reportes**: dismiss, delete the
+  content, or also block its author. Give a player access with
+  `python scripts/make_admin.py USERNAME` (add `--remove` to take it away).
+- **Account deletion.** Under **Configuración**, with the password. Animals other
+  players also saw stay on the map without the deleted player's data.
+- **Confirmations** need the player to be near the sighting. Each one gives 1 XP to
+  the player who confirms and 1 XP to the author.
+- **Days** for streaks follow the player's time zone, saved with each catch.
+- **Sessions** last 30 days without opening the game and renew when it is opened
+  (`ACCESS_TOKEN_EXPIRE_MINUTES`). A password reset or a block ends them all.
+- **Activity** (`GET /usuarios/me/actividad`) lists confirmations of the player's
+  sightings, other players seeing their animals, and achievements. It never says who.
+- **Editing** an animal is only for the player who discovered it.
+- **Levels** are in `levels.py`. Changing the curve moves existing players at startup.
+- **Shop.** Items and prices are in `shop.py`. Patitas come from achievements.
 
 For backend tests, install `pip install -r requirements-dev.txt` and run
 `python -m unittest discover -s tests -v`. Deletion tests use an isolated,
@@ -263,45 +281,55 @@ const fullUrl = `http://127.0.0.1:8000${url}`;
 - Allowed types: **JPEG, PNG, WEBP**. Max size: **10 MB** (the web client compresses photos before upload, so real uploads are far smaller). Anything else → `400`.
 - The returned `url` is **relative** — prepend the base URL to display it.
 
-**Step 2:** use that URL when creating an animal or sighting (see below), passing
-it as `foto_principal` or `foto_url`.
+**Step 2:** within 10 minutes, send that URL as `foto_url` to `POST /capturas` (see
+below). Each photo works for one catch. The server re-saves every photo, which
+removes the location and phone details that cameras hide inside it.
 
 ### 3.3 — Endpoint reference
 
 | Method & path | Auth? | What it does |
 |---|---|---|
 | `GET /` | no | Health check ("server is alive") |
-| `POST /usuarios/` | no | Register a user (JSON: `username`, `email`, `password`) |
-| `GET /usuarios/` | no | List all users (public profiles, no email) |
+| `POST /usuarios/` | no | Register a user (JSON: `username`, `email`, `password` of 8+ characters) → also returns `codigo_recuperacion`, shown only once |
+| `POST /cuenta/recuperar` | no | Set a new password with the recovery code (`email`, `codigo`, `password_nueva`) → next code; ends old sessions |
+| `POST /usuarios/me/codigo-recuperacion` | **yes** | Replace the recovery code (`password`) |
+| `GET /usuarios/` | **yes** | List all users (public profiles, no email) |
 | `GET /usuarios/me` | **yes** | The logged-in user's full profile + stats |
 | `POST /login` | no | Log in (**form-encoded**) → returns `access_token` |
 | `POST /upload` | **yes** | Upload one image (multipart, field `file`) → `{filename, url}` |
-| `GET /animales/` | no | List all animals (the map/catalogue) |
-| `POST /animales/` | **yes** | Register a new animal + its first sighting |
-| `GET /animales/{id}` | no | One animal's full detail + its sightings |
+| `GET /capturas/reglas` | **yes** | The current catch rules (distance, waiting times) |
+| `POST /capturas` | **yes** | Catch a new or known animal; the only way to add animals and sightings |
+| `GET /animales/` | **yes** | List all animals (the map/catalogue), at approximate locations |
+| `GET /animales/{id}` | **yes** | One animal's full detail + its sightings |
 | `PUT /animales/{id}` | **yes** | Edit an animal (owner only) |
-| `POST /animales/{id}/avistamientos` | **yes** | Log a new sighting of an existing animal |
-| `GET /animales/{id}/historial` | no | Full chronological sighting history of an animal |
+| `GET /animales/{id}/historial` | **yes** | Full chronological sighting history of an animal |
 | `DELETE /avistamientos/{id}` | **yes** | Delete a sighting you created (owner only) |
 | `GET /usuarios/me/avistamientos` | **yes** | List only your own sightings, newest first |
 | `POST /avistamientos/{id}/confirmar` | **yes** | Confirm someone else's sighting (+XP) |
 | `DELETE /avistamientos/{id}/confirmar` | **yes** | Remove your confirmation |
-| `GET /avistamientos/{id}/confirmaciones` | no | Who confirmed a sighting |
+| `GET /avistamientos/{id}/confirmaciones` | **yes** | How many players confirmed a sighting, and whether you did |
 
 **Request bodies (JSON):**
 
-- `POST /animales/` →
+- `POST /capturas`, new animal →
   ```json
-  { "especie": "Gato", "color_principal": "Negro", "latitud": 19.43, "longitud": -99.13,
-    "descripcion": "Visto cerca del parque", "foto_principal": "/uploads/xxx.jpg" }
+  { "foto_url": "/uploads/xxx.jpg", "latitud": 19.43, "longitud": -99.13, "precision_m": 12,
+    "especie": "Gato", "color_principal": "Negro", "raza": "siames", "nombre": "Michi" }
   ```
-  `especie` must be exactly `"Gato"` or `"Perro"`. `foto_principal` is optional.
-- `POST /animales/{id}/avistamientos` →
-  ```json
-  { "latitud": 19.43, "longitud": -99.13, "descripcion": "Lo vi otra vez",
-    "foto_url": "/uploads/yyy.jpg" }
-  ```
-  `foto_url` is optional.
+  `especie` must be exactly `"Gato"` or `"Perro"`. `raza` (a breed id from
+  `frontend/src/data/breeds.js`), `nombre` and `descripcion` are optional.
+- `POST /capturas`, known animal → the same photo and location fields plus
+  `"id_animal"`, without the animal's details.
+
+A catch is accepted when the photo is new and recent, the GPS accuracy is good
+enough, the known animal was last seen within 300 m, the player has waited 30
+seconds since the last catch (12 hours for the same animal), and could have
+travelled from the last catch in that time. Change these limits with the `CATCH_*`
+and related variables in `.env.example`. Locations come from the player's device,
+so a modified phone can still lie about them.
+
+Other players only see an approximate location (within the same ~440 m square) and
+never who made a sighting. Your own sightings keep the exact place.
 
 ### 3.4 — Rate limits
 
@@ -309,6 +337,7 @@ To prevent spam, some endpoints are rate-limited **per IP**:
 - `POST /usuarios/` — 3 requests/minute
 - `POST /login` — 5 requests/minute
 - `POST /upload` — 20 requests/minute
+- `POST /capturas` — 10 requests/minute
 
 If you hit a limit you get **`429`**. While developing/testing locally you can
 turn limits off: stop the server and start it like this:

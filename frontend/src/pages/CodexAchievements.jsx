@@ -7,10 +7,10 @@ import TopBar from "../components/TopBar";
 import { usePawTrack } from "../context/usePawTrack";
 
 const fallbackCategories = [
-  { id: "exploration", label: "Exploracion", icon: "mapPin" },
+  { id: "exploration", label: "Exploración", icon: "mapPin" },
   { id: "dog_breeds", label: "Razas de perros", icon: "paw" },
   { id: "cat_breeds", label: "Razas de gatos", icon: "paw" },
-  { id: "collection", label: "Coleccion", icon: "book" },
+  { id: "collection", label: "Colección", icon: "book" },
   { id: "daily_activity", label: "Actividad diaria", icon: "calendar" },
   { id: "milestones", label: "Hitos", icon: "star" },
   { id: "hidden", label: "Ocultos", icon: "lock" },

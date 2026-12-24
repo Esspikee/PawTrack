@@ -4,6 +4,7 @@ Then seed `niveles` with default entries.
 Run with the project's Python executable.
 """
 from database import engine, SessionLocal
+from levels import LEVELS
 import models
 from datetime import datetime
 import logging_config
@@ -21,13 +22,7 @@ try:
     # Clear any existing rows (should be empty after drop)
     s.query(models.Nivel).delete()
     # Insert default levels
-    niveles = [
-        models.Nivel(nivel=1, titulo='Novato', puntos_requeridos=0),
-        models.Nivel(nivel=2, titulo='Explorador', puntos_requeridos=10),
-        models.Nivel(nivel=3, titulo='Veterano', puntos_requeridos=50),
-        models.Nivel(nivel=4, titulo='Héroe', puntos_requeridos=150),
-        models.Nivel(nivel=5, titulo='Leyenda', puntos_requeridos=500),
-    ]
+    niveles = [models.Nivel(nivel=n, titulo=titulo, puntos_requeridos=xp) for n, titulo, xp in LEVELS]
     s.add_all(niveles)
     s.commit()
     logger.info('Seeded niveles successfully.')

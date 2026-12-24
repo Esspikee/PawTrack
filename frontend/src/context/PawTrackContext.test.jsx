@@ -3,11 +3,14 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PawTrackProvider } from "./PawTrackContext";
 import { usePawTrack } from "./usePawTrack";
-import { api, clearToken, setToken } from "../services/api";
+import { api, clearToken, getToken, setToken } from "../services/api";
 
 const user = { id_usuario: "user-a", username: "Ana", nivel_actual: 1, puntos_totales: 0 };
-const animal = { id_animal: "animal-a", especie: "Gato", color_principal: "Negro" };
-const sighting = { id_avistamiento: "sighting-a", id_animal: "animal-a" };
+const caught = {
+  animal: { id_animal: "animal-a", especie: "Gato", color_principal: "Negro" },
+  avistamiento: { id_avistamiento: "sighting-a", id_animal: "animal-a" },
+  logros_nuevos: [],
+};
 async function mountSession() {
   const hook = renderHook(usePawTrack, { wrapper: PawTrackProvider });
   await waitFor(() => expect(hook.result.current.currentUser?.id).toBe("user-a"));
@@ -25,16 +28,33 @@ describe("session and save recovery", () => {
   });
   afterEach(() => { cleanup(); clearToken(); vi.restoreAllMocks(); });
 
-  it.each(["animal", "sighting"])("returns the saved %s when a later stats refresh fails", async (kind) => {
-    vi.spyOn(api, "createAnimal").mockResolvedValue(animal);
-    vi.spyOn(api, "addSighting").mockResolvedValue(sighting);
+  it("returns the saved catch when a later stats refresh fails", async () => {
+    vi.spyOn(api, "catchAnimal").mockResolvedValue(caught);
     const { result } = await mountSession();
     api.getMe.mockRejectedValue(new Error("Temporary profile outage"));
     await act(async () => {
-      const save = kind === "animal" ? result.current.createAnimal({}) : result.current.addSighting("animal-a", {});
-      await expect(save).resolves.toMatchObject({ id: `${kind}-a` });
+      await expect(result.current.catchAnimal({})).resolves.toMatchObject({ animal: { id: "animal-a" }, sighting: { id: "sighting-a" } });
     });
-    expect(kind === "animal" ? api.createAnimal : api.addSighting).toHaveBeenCalledTimes(1);
+    expect(api.catchAnimal).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for animals only with a session and forgets them on logout", async () => {
+    api.listAnimals.mockResolvedValue([caught.animal]);
+    const { result } = await mountSession();
+    await waitFor(() => expect(result.current.animals).toHaveLength(1));
+    act(() => result.current.logout());
+    expect(result.current.animals).toEqual([]);
+    api.listAnimals.mockClear();
+    await act(async () => { await result.current.loadAnimals(); });
+    expect(api.listAnimals).not.toHaveBeenCalled();
+  });
+
+  it("swaps an old session for a new one before loading", async () => {
+    setToken(`x.${window.btoa(JSON.stringify({ sub: "ana" }))}.y`);
+    const renew = vi.spyOn(api, "renewSession").mockResolvedValue({ access_token: "session-b" });
+    await mountSession();
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(getToken()).toBe("session-b");
   });
 
   it("does not restore a profile after logout while its request is pending", async () => {

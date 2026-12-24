@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { animalTitle, formatCoordinates, formatRelativeTime, mapAchievementsResponse, mapAnimal, mapSighting, mapUser } from "./dataMappers";
+import { animalTitle, formatRelativeTime, mapAchievementsResponse, mapAnimal, mapSighting, mapUser } from "./dataMappers";
 
 const animalResponse = {
   id_animal: "11111111-1111-1111-1111-111111111111",
@@ -12,13 +12,15 @@ const animalResponse = {
   ultima_longitud: -74.0721,
   fecha_ultimo_avistamiento: "2026-06-20T20:00:00Z",
   cantidad_confirmaciones: 3,
-  id_descubridor: "22222222-2222-2222-2222-222222222222",
+  raza: "siames",
   fecha_primer_avistamiento: "2026-06-19T20:00:00Z",
   avistamientos: [
     {
       id_avistamiento: "33333333-3333-3333-3333-333333333333",
       id_animal: "11111111-1111-1111-1111-111111111111",
-      id_usuario: "22222222-2222-2222-2222-222222222222",
+      es_mio: true,
+      confirmado_por_mi: false,
+      ubicacion_aproximada: false,
       latitud: 4.711,
       longitud: -74.0721,
       descripcion: "Cerca del parque",
@@ -48,7 +50,7 @@ describe("backend data mappers", () => {
     expect(animal.id).toBe(animalResponse.id_animal);
     expect(animal.avatar).toBe("cat");
     expect(animal.photoUrl).toBe("http://127.0.0.1:8000/uploads/cat.jpg");
-    expect(animal.lastSeen).toBe("4.71100, -74.07210");
+    expect(animal).toMatchObject({ breed: "Siamés", breedId: "siames" });
     expect(animal.sightings).toBe(2);
     expect(animal.description).toBe("Cerca del parque");
   });
@@ -67,7 +69,7 @@ describe("backend data mappers", () => {
       confirmaciones_realizadas: 8,
     });
 
-    expect(sighting.userId).toBe(animalResponse.avistamientos[0].id_usuario);
+    expect(sighting).toMatchObject({ isMine: true, confirmedByMe: false, exact: true });
     expect(sighting.confirmations).toBe(3);
     expect(user).toMatchObject({
       animalsDiscovered: 4,
@@ -79,12 +81,18 @@ describe("backend data mappers", () => {
     });
   });
 
+  it("shows other players' sightings as an area, not a precise point", () => {
+    const sighting = mapSighting({ ...animalResponse.avistamientos[0], es_mio: false, ubicacion_aproximada: true });
+    expect(sighting.isMine).toBe(false);
+    expect(sighting.exact).toBe(false);
+  });
+
   it("maps Patitas, categories, rarity and achievement progress", () => {
     const mapped = mapAchievementsResponse({
       patitas: 15,
       puntos_logros: 5,
       categorias: [{ id: "dog_breeds", label: "Razas de perros", icon: "paw" }],
-      rarezas: [{ id: "common", label: "Comun" }],
+      rarezas: [{ id: "common", label: "Común" }],
       logros: [{
         clave: "three_huskies",
         titulo: "Llamado de manada I",
@@ -98,7 +106,7 @@ describe("backend data mappers", () => {
         categoria: "dog_breeds",
         categoria_titulo: "Razas de perros",
         rareza: "common",
-        rareza_titulo: "Comun",
+        rareza_titulo: "Común",
         oculto: false,
         fecha_desbloqueo: null,
       }],
@@ -118,7 +126,7 @@ describe("backend data mappers", () => {
       pawPrintReward: 5,
       points: 5,
       rarity: "common",
-      rarityLabel: "Comun",
+      rarityLabel: "Común",
       value: "2/3",
     });
     expect(mapped.achievements[0].progress).toBeCloseTo(66.66, 1);
@@ -155,9 +163,6 @@ describe("backend data mappers", () => {
     });
   });
 
-  it("formats coordinates defensively", () => {
-    expect(formatCoordinates("bad", -74)).toBe("Ubicacion no disponible");
-  });
 
   it("treats backend ISO timestamps without timezone as UTC", () => {
     vi.useFakeTimers();

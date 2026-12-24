@@ -1,4 +1,4 @@
-import base64
+import io
 import json
 import logging_config
 import os
@@ -7,15 +7,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from PIL import Image
+
 logger = logging_config.get_logger(__name__)
 
 BASE = os.getenv("PAWTRACK_API_BASE", "http://127.0.0.1:8000").rstrip("/")
 FRONTEND_ORIGIN = os.getenv("PAWTRACK_FRONTEND_ORIGIN", "http://127.0.0.1:5175").rstrip("/")
 RESULTS_PATH = os.getenv("PAWTRACK_SMOKE_RESULTS", "smoke_test_results.json")
-
-TINY_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
-)
 
 
 class SmokeFailure(RuntimeError):
@@ -84,8 +82,9 @@ def safe_result(result):
 
     if isinstance(body, dict):
         body = dict(body)
-        if "access_token" in body:
-            body["access_token"] = "<redacted>"
+        for secret in ("access_token", "codigo_recuperacion"):
+            if secret in body:
+                body[secret] = "<redacted>"
         if sanitized.get("path") == "/openapi.json":
             body = {
                 "openapi": body.get("openapi"),
@@ -108,6 +107,17 @@ def multipart_file(field_name, filename, content_type, content):
         f"\r\n--{boundary}--\r\n".encode("utf-8"),
     ]
     return boundary, b"".join(lines)
+
+
+def upload_photo(token):
+    # Random colors, because the server refuses a photo it has already seen.
+    output = io.BytesIO()
+    Image.frombytes("RGB", (16, 16), os.urandom(16 * 16 * 3)).save(output, "PNG")
+    boundary, body = multipart_file("file", "smoke.png", "image/png", output.getvalue())
+    return request(
+        "POST", "/upload", body=body,
+        headers={**auth(token), "Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
 
 
 def main():
@@ -146,49 +156,55 @@ def main():
         token1 = login1["body"]["access_token"]
         token2 = login2["body"]["access_token"]
 
-        boundary, upload_body = multipart_file("file", "smoke.png", "image/png", TINY_PNG)
-        upload = request(
-            "POST",
-            "/upload",
-            body=upload_body,
-            headers={**auth(token1), "Content-Type": f"multipart/form-data; boundary={boundary}"},
-        )
+        upload = upload_photo(token1)
         results.append(upload)
-
-        photo_url = upload["body"]["url"]
-        animal_payload = {
+        place = {"latitud": 4.711, "longitud": -74.0721, "precision_m": 10}
+        results.append(request("GET", "/capturas/reglas", headers=auth(token1)))
+        caught = request("POST", "/capturas", headers=auth(token1), body={
+            **place,
+            "foto_url": upload["body"]["url"],
             "nombre": "Smoke Buddy",
             "especie": "Perro",
             "color_principal": "Marron",
-            "foto_principal": photo_url,
-            "latitud": 4.711,
-            "longitud": -74.0721,
+            "raza": "criollo-dog",
             "descripcion": "Smoke test animal near the park",
-        }
-        created_animal = request("POST", "/animales/", body=animal_payload, headers=auth(token1))
-        results.append(created_animal)
-        animal_id = created_animal["body"]["id_animal"]
+        })
+        results.append(caught)
+        animal_id = caught["body"]["animal"]["id_animal"]
 
         results.append(request("GET", "/usuarios/me", headers=auth(token1)))
-        results.append(request("GET", "/animales/"))
-        results.append(request("GET", f"/animales/{animal_id}"))
+        results.append(request("GET", "/animales/", expected=(401,)))
+        results.append(request("GET", "/animales/", headers=auth(token1)))
+        results.append(request("GET", f"/animales/{animal_id}", headers=auth(token1)))
 
-        sighting_payload = {
-            "latitud": 4.712,
-            "longitud": -74.073,
-            "descripcion": "Smoke test second sighting",
-            "foto_url": photo_url,
-        }
-        sighting = request("POST", f"/animales/{animal_id}/avistamientos", body=sighting_payload, headers=auth(token2))
+        upload = upload_photo(token2)
+        results.append(upload)
+        known = {**place, "foto_url": upload["body"]["url"], "id_animal": animal_id}
+        # Too far from the animal: refused, and the photo stays usable.
+        results.append(request("POST", "/capturas", headers=auth(token2), body={**known, "latitud": 6.2}, expected=(409,)))
+        sighting = request("POST", "/capturas", headers=auth(token2), body=known)
         results.append(sighting)
-        sighting_id = sighting["body"]["id_avistamiento"]
+        sighting_id = sighting["body"]["avistamiento"]["id_avistamiento"]
 
-        results.append(request("GET", f"/animales/{animal_id}/historial"))
-        results.append(request("GET", f"/avistamientos/{sighting_id}/confirmaciones"))
-        results.append(request("POST", f"/avistamientos/{sighting_id}/confirmar", headers=auth(token1)))
-        results.append(request("GET", f"/avistamientos/{sighting_id}/confirmaciones"))
+        results.append(request("GET", f"/animales/{animal_id}/historial", headers=auth(token1)))
+        results.append(request("GET", f"/avistamientos/{sighting_id}/confirmaciones", headers=auth(token1)))
+        confirm = f"/avistamientos/{sighting_id}/confirmar"
+        results.append(request("POST", confirm, headers=auth(token1), body={**place, "latitud": 6.2}, expected=(409,)))
+        results.append(request("POST", confirm, headers=auth(token1), body=place))
+        results.append(request("POST", "/sesion/renovar", headers=auth(token1)))
+        results.append(request("GET", "/usuarios/me/actividad", headers=auth(token1)))
+        results.append(request("GET", f"/avistamientos/{sighting_id}/confirmaciones", headers=auth(token1)))
         results.append(request("DELETE", f"/avistamientos/{sighting_id}/confirmar", headers=auth(token1)))
         results.append(request("DELETE", f"/avistamientos/{sighting_id}", headers=auth(token2)))
+
+        results.append(request("GET", "/tienda", headers=auth(token1)))
+        results.append(request("POST", "/reportes", headers=auth(token2), body={"tipo": "animal", "id_objeto": animal_id, "motivo": "otro"}))
+        results.append(request("GET", "/moderacion/reportes", headers=auth(token1), expected=(403,)))
+        # Leaves nothing behind: both test players and their animal are removed.
+        for token, user in ((token1, user1), (token2, user2)):
+            deletion = {**auth(token), "Content-Type": "application/json"}
+            results.append(request("DELETE", "/usuarios/me", headers=deletion, body={"password": user["password"]}))
+            results.append(request("GET", "/usuarios/me", headers=auth(token), expected=(401,)))
 
         logger.info("Smoke tests complete: %s checks passed", len(results))
     finally:

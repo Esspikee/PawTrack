@@ -6,13 +6,16 @@ import AppShell from "../components/AppShell";
 import HeartOrnament from "../components/HeartOrnament";
 import Icon from "../components/Icon";
 import PixelButton from "../components/PixelButton";
+import ReportButton from "../components/ReportButton";
+import { PlaceToggle } from "../components/PlaceMap";
 import StatusPanel from "../components/StatusPanel";
 import TopBar from "../components/TopBar";
 import { usePawTrack } from "../context/usePawTrack";
+import { useGeolocation } from "../hooks/useGeolocation";
 import { api } from "../services/api";
 
 function AnimalHistory() {
-  const { t, dateTime, animalName } = useTranslation();
+  const { t, count, dateTime, animalName } = useTranslation();
   const { animalId } = useParams();
   const navigate = useNavigate();
   const { currentUser, loadAnimalDetail, loadAnimals, loadCurrentUser, loadHistory } = usePawTrack();
@@ -22,6 +25,8 @@ function AnimalHistory() {
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionId, setActionId] = useState("");
+  const [notice, setNotice] = useState("");
+  const { locate, locationError } = useGeolocation({ auto: false });
 
   useEffect(() => {
     let active = true;
@@ -34,30 +39,29 @@ function AnimalHistory() {
         }
         return Promise.all([loadAnimalDetail(animalId), loadHistory(animalId)]);
       })
-      .then(async ([animalResult, historyResult]) => {
-        const confirmations = currentUser
-          ? await Promise.all(historyResult.map((event) => api.getSightingConfirmations(event.id).catch(() => null)))
-          : [];
-        const enriched = historyResult.map((event, index) => ({
-          ...event,
-          confirmedByMe: Boolean(confirmations[index]?.usuarios?.some((user) => user.id_usuario === currentUser?.id)),
-        }));
+      .then(([animalResult, historyResult]) => {
         if (active) {
           setAnimal(animalResult);
-          setHistory(enriched);
+          setHistory(historyResult);
         }
       })
       .catch((loadError) => { if (active) setError(loadError.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [animalId, currentUser, loadAnimalDetail, loadHistory]);
+  }, [animalId, loadAnimalDetail, loadHistory]);
 
   const toggleConfirmation = async (event) => {
     setActionId(event.id);
     setActionError("");
+    setNotice("");
     try {
       if (event.confirmedByMe) await api.unconfirmSighting(event.id);
-      else await api.confirmSighting(event.id);
+      else {
+        const place = await locate({ fresh: true });
+        if (!place) return; // locationError says why.
+        await api.confirmSighting(event.id, { latitud: Number(place.latitude), longitud: Number(place.longitude), precision_m: place.accuracy ?? 0 });
+        setNotice(t("Confirmado. +1 XP para ti y para quien lo registró."));
+      }
       setHistory((items) => items.map((item) => item.id === event.id ? {
         ...item,
         confirmedByMe: !item.confirmedByMe,
@@ -81,42 +85,45 @@ function AnimalHistory() {
       <section className="history-summary">
         <HeartOrnament />
         <Icon name="mapPin" />
-        <span><strong>{animalName(animal)}</strong><small>{history.length}{" "}{t("registros de avistamiento")}</small></span>
+        <span><strong>{animalName(animal)}</strong><small>{count(history.length, "registro de avistamiento", "registros de avistamiento")}</small></span>
       </section>
 
+      {currentUser && history.some((event) => !event.isMine) && <p className="place-note">{t("¿Lo ves tú también? Confirma un avistamiento cuando estés cerca del lugar.")}</p>}
+      {notice && <p className="shop-notice" role="status">{notice}</p>}
+      {locationError && <p className="form-message warning" role="alert">{t(locationError)}</p>}
       {actionError && <p className="form-message error" role="alert">{t(actionError)}</p>}
 
       <section className="history-list">
         {history.map((event) => {
-          const ownSighting = currentUser?.id === event.userId;
           return (
             <article className="history-row" key={event.id}>
               <div className="history-dot" />
               <span>
-                <strong>{event.location}</strong>
-                <small>{dateTime(event.createdAt).date} · {dateTime(event.createdAt).time}</small>
-                <p>{event.description}</p>
+                <strong>{dateTime(event.createdAt).date}</strong>
+                <small>{dateTime(event.createdAt).time}{event.isMine ? ` · ${t("Tu avistamiento")}` : ""}</small>
+                <p>{event.description || t("Sin descripción.")}</p>
                 {event.photoUrl && <img alt={t("Avistamiento")} className="history-photo" src={event.photoUrl} />}
-                <small>{event.confirmations}{" "}{t("confirmaciones")}</small>
+                <small>{count(event.confirmations, "confirmación", "confirmaciones")}</small>
+                <PlaceToggle place={event} />
                 <div className="history-actions">
-                  {currentUser && !ownSighting && (
+                  {currentUser && !event.isMine && (
                     <button className={`mini-pixel-button ${event.confirmedByMe ? "active" : ""}`} disabled={actionId === event.id} onClick={() => toggleConfirmation(event)} type="button">
-                      <Icon name="star" size={14} />{event.confirmedByMe ? t("Retirar") : t("Confirmar")}
+                      <Icon name="star" size={14} />{actionId === event.id && !event.confirmedByMe ? t("Comprobando...") : event.confirmedByMe ? t("Retirar") : t("Confirmar")}
                     </button>
                   )}
                   <DeleteSightingButton sighting={event} onDeleted={(deleted, result) => {
                     setHistory((items) => items.filter((item) => item.id !== deleted.id));
                     if (result.animal_eliminado) navigate("/animals", { replace: true });
                   }} />
-                  {!currentUser && <Link className="tiny-link" to="/login">{t("Inicia sesion para confirmar")}</Link>}
                 </div>
+                {currentUser && !event.isMine && <ReportButton type="avistamiento" id={event.id} label="Reportar" />}
               </span>
             </article>
           );
         })}
       </section>
 
-      <PixelButton className="full-width" to={`/report/${animal.id}`}>{t("Nuevo avistamiento")}</PixelButton>
+      <PixelButton className="full-width" to={`/catch/${animal.id}`}>{t("Lo veo ahora")}</PixelButton>
       <Link className="inline-action" to={`/animals/${animal.id}`}>{t("Volver al detalle")}</Link>
     </AppShell>
   );

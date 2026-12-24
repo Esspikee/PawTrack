@@ -23,7 +23,7 @@ function Welcome() {
         </div>
 
         <div className="auth-actions">
-          <PixelButton to="/login">{t("Iniciar sesion")}</PixelButton>
+          <PixelButton to="/login">{t("Iniciar sesión")}</PixelButton>
           <PixelButton to="/register" variant="secondary">{t("Registrarse")}</PixelButton>
         </div>
       </section>

@@ -60,6 +60,48 @@
             "OAuth2PasswordBearer": []
           }
         ]
+      },
+      "delete": {
+        "summary": "Eliminar Cuenta",
+        "description": "Deletes the account with its sightings and photos.\n\nAnimals that other players also saw stay on the map, without this player's data.",
+        "operationId": "eliminar_cuenta_usuarios_me_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordActual"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensajeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
       }
     },
     "/usuarios/me/logros": {
@@ -104,7 +146,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
       },
       "post": {
         "summary": "Crear Usuario",
@@ -126,7 +173,90 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UsuarioResponse"
+                  "$ref": "#/components/schemas/UsuarioRegistrado"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usuarios/me/codigo-recuperacion": {
+      "post": {
+        "summary": "Renovar Codigo Recuperacion",
+        "description": "Replaces the recovery code. The old one stops working.",
+        "operationId": "renovar_codigo_recuperacion_usuarios_me_codigo_recuperacion_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordActual"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodigoRecuperacionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/cuenta/recuperar": {
+      "post": {
+        "summary": "Recuperar Cuenta",
+        "description": "Sets a new password with the recovery code, then issues the next code.",
+        "operationId": "recuperar_cuenta_cuenta_recuperar_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecuperarCuenta"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodigoRecuperacionResponse"
                 }
               }
             }
@@ -182,10 +312,34 @@
         }
       }
     },
+    "/sesion/renovar": {
+      "post": {
+        "summary": "Renovar Sesion",
+        "description": "A new token for a session that is still valid, so active players never have to log in again.",
+        "operationId": "renovar_sesion_sesion_renovar_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/upload": {
       "post": {
         "summary": "Subir Imagen",
-        "description": "Recibe UNA imagen vía multipart/form-data, la valida y la guarda localmente\nen uploads/ con un nombre UUID. Devuelve la URL pública servida por StaticFiles.\n\nEl frontend luego envía esa 'url' como foto_principal / foto_url al crear\nanimales o avistamientos. Este endpoint NO toca la base de datos.",
+        "description": "Receives one photo, cleans it (see photos.py) and stores it under a random name.\nThe returned url can be used once, by this player, in POST /capturas.",
         "operationId": "subir_imagen_upload_post",
         "requestBody": {
           "content": {
@@ -245,42 +399,6 @@
               }
             }
           }
-        }
-      },
-      "post": {
-        "summary": "Registrar Nuevo Animal",
-        "operationId": "registrar_nuevo_animal_animales__post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnimalCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnimalDetalleResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
         },
         "security": [
           {
@@ -293,6 +411,11 @@
       "get": {
         "summary": "Obtener Animal Detalle",
         "operationId": "obtener_animal_detalle_animales__id_animal__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "id_animal",
@@ -382,37 +505,43 @@
         }
       }
     },
-    "/animales/{id_animal}/avistamientos": {
-      "post": {
-        "summary": "Agregar Avistamiento",
-        "description": "Registra una nueva ubicación o foto para un animal que ya existe en el mapa.",
-        "operationId": "agregar_avistamiento_animales__id_animal__avistamientos_post",
+    "/capturas/reglas": {
+      "get": {
+        "summary": "Obtener Reglas Captura",
+        "operationId": "obtener_reglas_captura_capturas_reglas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReglasCaptura"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
-        ],
-        "parameters": [
-          {
-            "name": "id_animal",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Id Animal"
-            }
-          }
-        ],
+        ]
+      }
+    },
+    "/capturas": {
+      "post": {
+        "summary": "Capturar",
+        "description": "The only way to add an animal or a sighting: a fresh photo taken near the animal.",
+        "operationId": "capturar_capturas_post",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AvistamientoCreate"
+                "$ref": "#/components/schemas/CapturaCreate"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -420,7 +549,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AvistamientoResponse"
+                  "$ref": "#/components/schemas/CapturaResponse"
                 }
               }
             }
@@ -435,7 +564,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
       }
     },
     "/usuarios/me/avistamientos": {
@@ -466,11 +600,44 @@
         ]
       }
     },
+    "/usuarios/me/actividad": {
+      "get": {
+        "summary": "Obtener Mi Actividad",
+        "description": "What happened to this player, newest first: confirmations of their sightings,\nother players seeing animals they had already found, and achievements.",
+        "operationId": "obtener_mi_actividad_usuarios_me_actividad_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActividadItem"
+                  },
+                  "type": "array",
+                  "title": "Response Obtener Mi Actividad Usuarios Me Actividad Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/animales/{id_animal}/historial": {
       "get": {
         "summary": "Obtener Historial Animal",
         "description": "Obtiene toda la ruta y el historial cronológico de un animal.",
         "operationId": "obtener_historial_animal_animales__id_animal__historial_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "id_animal",
@@ -514,7 +681,7 @@
     "/avistamientos/{id_avistamiento}": {
       "delete": {
         "summary": "Eliminar Avistamiento",
-        "description": "Elimina un avistamiento que el propio usuario registró (corregir un error).\n\nTransacción atómica que mantiene la integridad de TODO el grafo:\n  - Solo el autor del avistamiento puede borrarlo.\n  - Si no quedan avistamientos, elimina el pin vacío del animal.\n  - Revierte el XP otorgado en su día: -5 al autor y -1 a cada usuario cuya\n    confirmación se borra en cascada (consistente con DELETE /confirmar).\n  - Recalcula los campos desnormalizados del animal (total y última\n    ubicación/fecha) a partir de los avistamientos restantes.",
+        "description": "Elimina un avistamiento que el propio usuario registró (corregir un error).\n\nTransacción atómica que mantiene la integridad de TODO el grafo:\n  - Solo el autor o un administrador puede borrarlo.\n  - Si no quedan avistamientos, elimina el pin vacío del animal.\n  - Revierte el XP otorgado en su día: -5 al autor y -1 a cada usuario cuya\n    confirmación se borra en cascada (consistente con DELETE /confirmar).\n  - Retira los logros, y sus Patitas, que el autor ya no cumple.\n  - Recalcula los campos desnormalizados del animal (total y última\n    ubicación/fecha) a partir de los avistamientos restantes.",
         "operationId": "eliminar_avistamiento_avistamientos__id_avistamiento__delete",
         "security": [
           {
@@ -558,6 +725,7 @@
     "/avistamientos/{id_avistamiento}/confirmar": {
       "post": {
         "summary": "Confirmar Avistamiento",
+        "description": "Vouches for another player's sighting from nearby. Both players get XP.",
         "operationId": "confirmar_avistamiento_avistamientos__id_avistamiento__confirmar_post",
         "security": [
           {
@@ -576,6 +744,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmacionCreate"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -645,6 +823,11 @@
       "get": {
         "summary": "Obtener Confirmaciones",
         "operationId": "obtener_confirmaciones_avistamientos__id_avistamiento__confirmaciones_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "id_avistamiento",
@@ -680,17 +863,418 @@
           }
         }
       }
+    },
+    "/tienda": {
+      "get": {
+        "summary": "Obtener Tienda",
+        "operationId": "obtener_tienda_tienda_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/tienda/{articulo}/comprar": {
+      "post": {
+        "summary": "Comprar Articulo",
+        "description": "Buys an item and puts it on.",
+        "operationId": "comprar_articulo_tienda__articulo__comprar_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "articulo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Articulo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usuarios/me/apariencia": {
+      "put": {
+        "summary": "Equipar Articulo",
+        "operationId": "equipar_articulo_usuarios_me_apariencia_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquiparArticulo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/reportes": {
+      "post": {
+        "summary": "Crear Reporte",
+        "description": "Players never learn who made a sighting, so reporting it is also how they report its author.",
+        "operationId": "crear_reporte_reportes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReporteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensajeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/moderacion/reportes": {
+      "get": {
+        "summary": "Obtener Reportes",
+        "description": "Pending reports, one entry per animal or sighting, the most reported first.",
+        "operationId": "obtener_reportes_moderacion_reportes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CasoModeracion"
+                  },
+                  "type": "array",
+                  "title": "Response Obtener Reportes Moderacion Reportes Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/moderacion/{tipo}/{id_objeto}": {
+      "post": {
+        "summary": "Decidir Reporte",
+        "description": "Settles every pending report about one animal or sighting.\n\n\"eliminar\" removes it; \"bloquear\" also blocks its author.",
+        "operationId": "decidir_reporte_moderacion__tipo___id_objeto__post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tipo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "animal",
+                "avistamiento"
+              ],
+              "type": "string",
+              "title": "Tipo"
+            }
+          },
+          {
+            "name": "id_objeto",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id Objeto"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionModeracion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensajeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/moderacion/bloqueados": {
+      "get": {
+        "summary": "Obtener Bloqueados",
+        "operationId": "obtener_bloqueados_moderacion_bloqueados_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UsuarioBloqueado"
+                  },
+                  "type": "array",
+                  "title": "Response Obtener Bloqueados Moderacion Bloqueados Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/moderacion/bloqueados/{id_usuario}": {
+      "delete": {
+        "summary": "Desbloquear Usuario",
+        "operationId": "desbloquear_usuario_moderacion_bloqueados__id_usuario__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id_usuario",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id Usuario"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensajeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
-      "AnimalCreate": {
+      "ActividadItem": {
         "properties": {
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "fecha": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha"
+          },
+          "animal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnimalActividad"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "xp": {
+            "type": "integer",
+            "title": "Xp",
+            "default": 0
+          },
+          "clave": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clave"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "rareza": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rareza"
+          },
+          "patitas": {
+            "type": "integer",
+            "title": "Patitas",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo",
+          "fecha"
+        ],
+        "title": "ActividadItem",
+        "description": "Something that happened to the player. It never says which other player was involved."
+      },
+      "AnimalActividad": {
+        "properties": {
+          "id_animal": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id Animal"
+          },
           "nombre": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 80
+                "type": "string"
               },
               {
                 "type": "null"
@@ -703,56 +1287,27 @@
           },
           "color_principal": {
             "type": "string",
-            "maxLength": 50,
-            "minLength": 1,
-            "pattern": "\\S",
             "title": "Color Principal"
           },
           "foto_principal": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 255
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Foto Principal"
-          },
-          "latitud": {
-            "type": "number",
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Latitud"
-          },
-          "longitud": {
-            "type": "number",
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Longitud"
-          },
-          "descripcion": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Descripcion"
           }
         },
         "type": "object",
         "required": [
+          "id_animal",
           "especie",
-          "color_principal",
-          "latitud",
-          "longitud"
+          "color_principal"
         ],
-        "title": "AnimalCreate"
+        "title": "AnimalActividad"
       },
       "AnimalDetalleResponse": {
         "properties": {
@@ -774,6 +1329,17 @@
           },
           "especie": {
             "$ref": "#/components/schemas/EspeciePermitida"
+          },
+          "raza": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raza"
           },
           "color_principal": {
             "type": "string",
@@ -811,10 +1377,9 @@
             "type": "integer",
             "title": "Cantidad Confirmaciones"
           },
-          "id_descubridor": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id Descubridor"
+          "es_descubridor": {
+            "type": "boolean",
+            "title": "Es Descubridor"
           },
           "fecha_primer_avistamiento": {
             "type": "string",
@@ -840,7 +1405,7 @@
           "ultima_longitud",
           "fecha_ultimo_avistamiento",
           "cantidad_confirmaciones",
-          "id_descubridor",
+          "es_descubridor",
           "fecha_primer_avistamiento"
         ],
         "title": "AnimalDetalleResponse"
@@ -865,6 +1430,17 @@
           },
           "especie": {
             "$ref": "#/components/schemas/EspeciePermitida"
+          },
+          "raza": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raza"
           },
           "color_principal": {
             "type": "string",
@@ -901,6 +1477,10 @@
           "cantidad_confirmaciones": {
             "type": "integer",
             "title": "Cantidad Confirmaciones"
+          },
+          "es_descubridor": {
+            "type": "boolean",
+            "title": "Es Descubridor"
           }
         },
         "type": "object",
@@ -912,7 +1492,8 @@
           "ultima_latitud",
           "ultima_longitud",
           "fecha_ultimo_avistamiento",
-          "cantidad_confirmaciones"
+          "cantidad_confirmaciones",
+          "es_descubridor"
         ],
         "title": "AnimalResponse"
       },
@@ -940,6 +1521,18 @@
             "pattern": "\\S",
             "title": "Color Principal"
           },
+          "raza": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raza"
+          },
           "foto_principal": {
             "anyOf": [
               {
@@ -960,77 +1553,40 @@
         ],
         "title": "AnimalUpdate"
       },
-      "AvistamientoCreate": {
+      "ArticuloTienda": {
         "properties": {
-          "latitud": {
-            "type": "number",
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Latitud"
-          },
-          "longitud": {
-            "type": "number",
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Longitud"
-          },
-          "descripcion": {
+          "id": {
             "type": "string",
-            "maxLength": 255,
-            "title": "Descripcion"
+            "title": "Id"
           },
-          "foto_url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "avatar",
+              "marco"
             ],
-            "title": "Foto Url"
+            "title": "Tipo"
+          },
+          "precio": {
+            "type": "integer",
+            "title": "Precio"
+          },
+          "comprado": {
+            "type": "boolean",
+            "title": "Comprado"
           }
         },
         "type": "object",
         "required": [
-          "latitud",
-          "longitud",
-          "descripcion"
+          "id",
+          "tipo",
+          "precio",
+          "comprado"
         ],
-        "title": "AvistamientoCreate"
+        "title": "ArticuloTienda"
       },
       "AvistamientoResponse": {
         "properties": {
-          "latitud": {
-            "type": "number",
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Latitud"
-          },
-          "longitud": {
-            "type": "number",
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Longitud"
-          },
-          "descripcion": {
-            "type": "string",
-            "maxLength": 255,
-            "title": "Descripcion"
-          },
-          "foto_url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Foto Url"
-          },
           "id_avistamiento": {
             "type": "string",
             "format": "uuid",
@@ -1041,10 +1597,32 @@
             "format": "uuid",
             "title": "Id Animal"
           },
-          "id_usuario": {
+          "latitud": {
+            "type": "number",
+            "title": "Latitud"
+          },
+          "longitud": {
+            "type": "number",
+            "title": "Longitud"
+          },
+          "ubicacion_aproximada": {
+            "type": "boolean",
+            "title": "Ubicacion Aproximada"
+          },
+          "descripcion": {
             "type": "string",
-            "format": "uuid",
-            "title": "Id Usuario"
+            "title": "Descripcion"
+          },
+          "foto_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foto Url"
           },
           "fecha_creacion": {
             "type": "string",
@@ -1054,20 +1632,31 @@
           "cantidad_confirmaciones": {
             "type": "integer",
             "title": "Cantidad Confirmaciones"
+          },
+          "es_mio": {
+            "type": "boolean",
+            "title": "Es Mio"
+          },
+          "confirmado_por_mi": {
+            "type": "boolean",
+            "title": "Confirmado Por Mi"
           }
         },
         "type": "object",
         "required": [
-          "latitud",
-          "longitud",
-          "descripcion",
           "id_avistamiento",
           "id_animal",
-          "id_usuario",
+          "latitud",
+          "longitud",
+          "ubicacion_aproximada",
+          "descripcion",
           "fecha_creacion",
-          "cantidad_confirmaciones"
+          "cantidad_confirmaciones",
+          "es_mio",
+          "confirmado_por_mi"
         ],
-        "title": "AvistamientoResponse"
+        "title": "AvistamientoResponse",
+        "description": "A sighting as one player may see it.\n\nOther players' sightings carry an approximate location and never say who made them."
       },
       "Body_login_login_post": {
         "properties": {
@@ -1142,6 +1731,256 @@
         ],
         "title": "Body_subir_imagen_upload_post"
       },
+      "CapturaCreate": {
+        "properties": {
+          "foto_url": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Foto Url"
+          },
+          "latitud": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitud"
+          },
+          "longitud": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitud"
+          },
+          "precision_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Precision M"
+          },
+          "zona_horaria": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zona Horaria"
+          },
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descripcion"
+          },
+          "id_animal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Animal"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          },
+          "especie": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EspeciePermitida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color_principal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Principal"
+          },
+          "raza": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raza"
+          }
+        },
+        "type": "object",
+        "required": [
+          "foto_url",
+          "latitud",
+          "longitud",
+          "precision_m"
+        ],
+        "title": "CapturaCreate",
+        "description": "A catch: a fresh photo plus where the player is standing.\n\nWith id_animal it is a known animal; otherwise especie and color_principal\ndescribe a new one."
+      },
+      "CapturaResponse": {
+        "properties": {
+          "animal": {
+            "$ref": "#/components/schemas/AnimalResponse"
+          },
+          "avistamiento": {
+            "$ref": "#/components/schemas/AvistamientoResponse"
+          },
+          "es_animal_nuevo": {
+            "type": "boolean",
+            "title": "Es Animal Nuevo"
+          },
+          "raza_nueva": {
+            "type": "boolean",
+            "title": "Raza Nueva"
+          },
+          "raza_rara": {
+            "type": "boolean",
+            "title": "Raza Rara"
+          },
+          "xp_ganado": {
+            "type": "integer",
+            "title": "Xp Ganado"
+          },
+          "puntos_totales": {
+            "type": "integer",
+            "title": "Puntos Totales"
+          },
+          "nivel_actual": {
+            "type": "integer",
+            "title": "Nivel Actual"
+          },
+          "subio_nivel": {
+            "type": "boolean",
+            "title": "Subio Nivel"
+          },
+          "logros_nuevos": {
+            "items": {
+              "$ref": "#/components/schemas/LogroResponse"
+            },
+            "type": "array",
+            "title": "Logros Nuevos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "animal",
+          "avistamiento",
+          "es_animal_nuevo",
+          "raza_nueva",
+          "raza_rara",
+          "xp_ganado",
+          "puntos_totales",
+          "nivel_actual",
+          "subio_nivel",
+          "logros_nuevos"
+        ],
+        "title": "CapturaResponse"
+      },
+      "CasoModeracion": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "animal",
+              "avistamiento"
+            ],
+            "title": "Tipo"
+          },
+          "id_objeto": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id Objeto"
+          },
+          "id_animal": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id Animal"
+          },
+          "animal": {
+            "type": "string",
+            "title": "Animal"
+          },
+          "foto_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foto Url"
+          },
+          "descripcion": {
+            "type": "string",
+            "title": "Descripcion"
+          },
+          "autor": {
+            "type": "string",
+            "title": "Autor"
+          },
+          "autor_es_admin": {
+            "type": "boolean",
+            "title": "Autor Es Admin"
+          },
+          "total_avistamientos": {
+            "type": "integer",
+            "title": "Total Avistamientos"
+          },
+          "reportes": {
+            "items": {
+              "$ref": "#/components/schemas/DetalleReporte"
+            },
+            "type": "array",
+            "title": "Reportes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo",
+          "id_objeto",
+          "id_animal",
+          "animal",
+          "descripcion",
+          "autor",
+          "autor_es_admin",
+          "total_avistamientos",
+          "reportes"
+        ],
+        "title": "CasoModeracion",
+        "description": "Everything reported about one animal or one sighting."
+      },
       "CategoriaLogroResponse": {
         "properties": {
           "id": {
@@ -1164,6 +2003,48 @@
           "icon"
         ],
         "title": "CategoriaLogroResponse"
+      },
+      "CodigoRecuperacionResponse": {
+        "properties": {
+          "codigo_recuperacion": {
+            "type": "string",
+            "title": "Codigo Recuperacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo_recuperacion"
+        ],
+        "title": "CodigoRecuperacionResponse"
+      },
+      "ConfirmacionCreate": {
+        "properties": {
+          "latitud": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitud"
+          },
+          "longitud": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitud"
+          },
+          "precision_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Precision M"
+          }
+        },
+        "type": "object",
+        "required": [
+          "latitud",
+          "longitud",
+          "precision_m"
+        ],
+        "title": "ConfirmacionCreate",
+        "description": "Where the player is standing: confirming means being near the sighting."
       },
       "ConfirmacionResponse": {
         "properties": {
@@ -1197,6 +2078,77 @@
         ],
         "title": "ConfirmacionResponse"
       },
+      "DecisionModeracion": {
+        "properties": {
+          "accion": {
+            "type": "string",
+            "enum": [
+              "descartar",
+              "eliminar",
+              "bloquear"
+            ],
+            "title": "Accion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accion"
+        ],
+        "title": "DecisionModeracion"
+      },
+      "DetalleReporte": {
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "title": "Motivo"
+          },
+          "detalle": {
+            "type": "string",
+            "title": "Detalle"
+          },
+          "fecha_creacion": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha Creacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "motivo",
+          "detalle",
+          "fecha_creacion"
+        ],
+        "title": "DetalleReporte"
+      },
+      "EquiparArticulo": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "avatar",
+              "marco"
+            ],
+            "title": "Tipo"
+          },
+          "articulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Articulo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "EquiparArticulo"
+      },
       "EspeciePermitida": {
         "type": "string",
         "enum": [
@@ -1224,18 +2176,15 @@
             "type": "integer",
             "title": "Cantidad Total"
           },
-          "usuarios": {
-            "items": {
-              "$ref": "#/components/schemas/UsuarioBasico"
-            },
-            "type": "array",
-            "title": "Usuarios"
+          "confirmado_por_mi": {
+            "type": "boolean",
+            "title": "Confirmado Por Mi"
           }
         },
         "type": "object",
         "required": [
           "cantidad_total",
-          "usuarios"
+          "confirmado_por_mi"
         ],
         "title": "ListaConfirmacionesResponse"
       },
@@ -1371,6 +2320,32 @@
         ],
         "title": "LogrosUsuarioResponse"
       },
+      "MensajeResponse": {
+        "properties": {
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mensaje"
+        ],
+        "title": "MensajeResponse"
+      },
+      "PasswordActual": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "PasswordActual"
+      },
       "RarezaLogroResponse": {
         "properties": {
           "id": {
@@ -1388,6 +2363,149 @@
           "label"
         ],
         "title": "RarezaLogroResponse"
+      },
+      "RecuperarCuenta": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Email"
+          },
+          "codigo": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Codigo"
+          },
+          "password_nueva": {
+            "type": "string",
+            "minLength": 8,
+            "title": "Password Nueva"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "codigo",
+          "password_nueva"
+        ],
+        "title": "RecuperarCuenta"
+      },
+      "ReglasCaptura": {
+        "properties": {
+          "radio_m": {
+            "type": "integer",
+            "title": "Radio M"
+          },
+          "precision_maxima_m": {
+            "type": "integer",
+            "title": "Precision Maxima M"
+          },
+          "espera_segundos": {
+            "type": "integer",
+            "title": "Espera Segundos"
+          },
+          "horas_mismo_animal": {
+            "type": "integer",
+            "title": "Horas Mismo Animal"
+          },
+          "permite_archivos": {
+            "type": "boolean",
+            "title": "Permite Archivos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radio_m",
+          "precision_maxima_m",
+          "espera_segundos",
+          "horas_mismo_animal",
+          "permite_archivos"
+        ],
+        "title": "ReglasCaptura"
+      },
+      "ReporteCreate": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "animal",
+              "avistamiento"
+            ],
+            "title": "Tipo"
+          },
+          "id_objeto": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id Objeto"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "foto_inapropiada",
+              "no_es_animal",
+              "privacidad",
+              "maltrato",
+              "otro"
+            ],
+            "title": "Motivo"
+          },
+          "detalle": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Detalle",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo",
+          "id_objeto",
+          "motivo"
+        ],
+        "title": "ReporteCreate"
+      },
+      "TiendaResponse": {
+        "properties": {
+          "patitas": {
+            "type": "integer",
+            "title": "Patitas"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "marco": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marco"
+          },
+          "articulos": {
+            "items": {
+              "$ref": "#/components/schemas/ArticuloTienda"
+            },
+            "type": "array",
+            "title": "Articulos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patitas",
+          "articulos"
+        ],
+        "title": "TiendaResponse"
       },
       "Token": {
         "properties": {
@@ -1426,7 +2544,7 @@
         "title": "UploadResponse",
         "description": "Respuesta del endpoint POST /upload. El frontend toma 'url' y la envía\ncomo foto_principal / foto_url al crear animales o avistamientos."
       },
-      "UsuarioBasico": {
+      "UsuarioBloqueado": {
         "properties": {
           "id_usuario": {
             "type": "string",
@@ -1443,7 +2561,7 @@
           "id_usuario",
           "username"
         ],
-        "title": "UsuarioBasico"
+        "title": "UsuarioBloqueado"
       },
       "UsuarioCreate": {
         "properties": {
@@ -1462,7 +2580,7 @@
           },
           "password": {
             "type": "string",
-            "minLength": 1,
+            "minLength": 8,
             "title": "Password"
           }
         },
@@ -1530,6 +2648,103 @@
         "title": "UsuarioPublico",
         "description": "Esquema seguro para listar usuarios públicamente (sin email)."
       },
+      "UsuarioRegistrado": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "title": "Is Admin",
+            "default": false
+          },
+          "patitas": {
+            "type": "integer",
+            "title": "Patitas"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "marco": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marco"
+          },
+          "id_usuario": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id Usuario"
+          },
+          "puntos_totales": {
+            "type": "integer",
+            "title": "Puntos Totales"
+          },
+          "puntos_logros": {
+            "type": "integer",
+            "title": "Puntos Logros"
+          },
+          "nivel_actual": {
+            "type": "integer",
+            "title": "Nivel Actual"
+          },
+          "fecha_creacion": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha Creacion"
+          },
+          "animales_descubiertos": {
+            "type": "integer",
+            "title": "Animales Descubiertos"
+          },
+          "avistamientos_realizados": {
+            "type": "integer",
+            "title": "Avistamientos Realizados"
+          },
+          "confirmaciones_realizadas": {
+            "type": "integer",
+            "title": "Confirmaciones Realizadas"
+          },
+          "codigo_recuperacion": {
+            "type": "string",
+            "title": "Codigo Recuperacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "patitas",
+          "id_usuario",
+          "puntos_totales",
+          "puntos_logros",
+          "nivel_actual",
+          "fecha_creacion",
+          "animales_descubiertos",
+          "avistamientos_realizados",
+          "confirmaciones_realizadas",
+          "codigo_recuperacion"
+        ],
+        "title": "UsuarioRegistrado"
+      },
       "UsuarioResponse": {
         "properties": {
           "username": {
@@ -1539,6 +2754,37 @@
           "email": {
             "type": "string",
             "title": "Email"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "title": "Is Admin",
+            "default": false
+          },
+          "patitas": {
+            "type": "integer",
+            "title": "Patitas"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "marco": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marco"
           },
           "id_usuario": {
             "type": "string",
@@ -1579,6 +2825,7 @@
         "required": [
           "username",
           "email",
+          "patitas",
           "id_usuario",
           "puntos_totales",
           "puntos_logros",

@@ -10,7 +10,7 @@ export default function DeleteSightingButton({ sighting, onDeleted, disabled = f
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  if (!currentUser?.id || (!currentUser.isAdmin && currentUser.id !== sighting.userId)) return null;
+  if (!currentUser?.id || (!currentUser.isAdmin && !sighting.isMine)) return null;
 
   const remove = async () => {
     if (inFlight.current || disabled) return;

@@ -10,7 +10,7 @@ Create production environment variables for the FastAPI service:
 DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DB_NAME
 SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_urlsafe(32))">
 ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=60
+ACCESS_TOKEN_EXPIRE_MINUTES=43200
 ENVIRONMENT=production
 CORS_ALLOWED_ORIGINS=https://your-pawtrack-frontend.example.com
 RATE_LIMIT_ENABLED=true

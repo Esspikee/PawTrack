@@ -27,7 +27,7 @@ services:
       - key: ALGORITHM
         value: HS256
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
-        value: "60"
+        value: "43200"
       - key: ENVIRONMENT
         value: production
       - key: CORS_ALLOWED_ORIGINS

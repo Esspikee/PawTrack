@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "../i18n/useTranslation";
 import AppShell from "../components/AppShell";
 import Icon from "../components/Icon";
-import PetAvatar from "../components/PetAvatar";
-import { getLevelAvatar } from "../data/levelAvatars";
+import PlayerAvatar from "../components/PlayerAvatar";
+import { nextLevelXp } from "../data/levels";
 import AchievementBadge from "../components/codex/AchievementBadge";
 import StatusPanel from "../components/StatusPanel";
 import { usePawTrack } from "../context/usePawTrack";
@@ -28,7 +28,7 @@ function Profile() {
     return <AppShell><StatusPanel action={() => loadCurrentUser().catch(() => {})} message={userError || t("Perfil no disponible.")} type="error" /></AppShell>;
   }
 
-  const nextLevel = { 1: 10, 2: 50, 3: 150, 4: 500 }[currentUser.level];
+  const nextLevel = nextLevelXp(currentUser.level);
   const progress = Math.max(0, Math.min(100, currentUser.xpProgress ?? 0));
   const recentBadges = achievements.filter((item) => item.completed)
     .sort((a, b) => (Date.parse(b.unlockedAt) || 0) - (Date.parse(a.unlockedAt) || 0)).slice(0, 3);
@@ -41,12 +41,12 @@ function Profile() {
   return <AppShell>
     <header className="profile-heading">
       <h1>{t("Mi perfil")}</h1>
-      <Link className="icon-button" to="/settings" aria-label={t("Configuracion")}><Icon name="settings" size={26} /></Link>
+      <Link className="icon-button" to="/settings" aria-label={t("Configuración")}><Icon name="settings" size={26} /></Link>
     </header>
 
     <section className="profile-identity" aria-label={t("Mi perfil")}>
       <div className="profile-player">
-        <div className="profile-portrait"><PetAvatar size="md" type={getLevelAvatar(currentUser.level)} /></div>
+        <div className="profile-portrait"><PlayerAvatar size="md" user={currentUser} /></div>
         <div className="profile-player-copy">
           <strong>{currentUser.username}</strong>
           <span className="profile-level">{t("Nivel")} {currentUser.level} - {t(currentUser.rank)}</span>
@@ -90,8 +90,12 @@ function Profile() {
       </div>
     </section>
 
+    <Link className="profile-action" to="/shop">
+      <Icon name="paw" size={27} /><span><strong>{t("Tienda de Patitas")}</strong><small>{t("Avatares y marcos para tu perfil")}</small></span><Icon name="chevronRight" size={20} />
+    </Link>
+
     <Link className="profile-action profile-settings-action" to="/settings">
-      <Icon name="settings" size={27} /><span><strong>{t("Configuracion")}</strong><small>{t("Idioma y cuenta")}</small></span><Icon name="chevronRight" size={20} />
+      <Icon name="settings" size={27} /><span><strong>{t("Configuración")}</strong><small>{t("Idioma y cuenta")}</small></span><Icon name="chevronRight" size={20} />
     </Link>
   </AppShell>;
 }

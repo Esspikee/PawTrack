@@ -71,7 +71,7 @@ class SightingDeletionTest(unittest.TestCase):
         self.assertEqual(self.db.query(models.Avistamiento).count(), 0)
 
     def test_signup_cannot_grant_admin_permissions(self):
-        response = self.client.post("/usuarios/", json={"username": "fakeadmin", "email": "fake@example.com", "password": "test123", "is_admin": True})
+        response = self.client.post("/usuarios/", json={"username": "fakeadmin", "email": "fake@example.com", "password": "test12345", "is_admin": True})
         self.assertIn(response.status_code, (200, 201), response.text)
         user = self.db.query(models.Usuario).filter_by(username="fakeadmin").one()
         self.assertFalse(user.is_admin)

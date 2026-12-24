@@ -1,16 +1,8 @@
 import { translate } from "../i18n/translate";
+import { BREEDS } from "../data/breeds";
+import { LEVELS, nextLevelXp } from "../data/levels";
 import { assetUrl } from "../services/api";
 
-const rankByLevel = {
-  1: "Novato",
-  2: "Explorador",
-  3: "Veterano",
-  4: "Heroe",
-  5: "Leyenda",
-};
-
-const levelFloor = { 1: 0, 2: 10, 3: 50, 4: 150, 5: 500 };
-const nextLevelAt = { 1: 10, 2: 50, 3: 150, 4: 500 };
 const timezonePattern = /(Z|[+-]\d{2}:?\d{2})$/;
 
 export function animalTitle(animal) {
@@ -20,13 +12,6 @@ export function animalTitle(animal) {
   const species = animal?.especie ?? animal?.species ?? "Animal";
   const color = animal?.color_principal ?? animal?.color ?? "Sin color";
   return `${species} · ${color}`;
-}
-
-export function formatCoordinates(latitude, longitude) {
-  if (!Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude))) {
-    return "Ubicacion no disponible";
-  }
-  return `${Number(latitude).toFixed(5)}, ${Number(longitude).toFixed(5)}`;
 }
 
 export function formatRelativeTime(value, locale = "es") {
@@ -80,11 +65,12 @@ export function mapSighting(raw) {
   return {
     id: raw.id_avistamiento,
     animalId: raw.id_animal,
-    userId: raw.id_usuario,
+    isMine: raw.es_mio === true,
+    confirmedByMe: raw.confirmado_por_mi === true,
     latitude: Number(raw.latitud),
     longitude: Number(raw.longitud),
-    location: formatCoordinates(raw.latitud, raw.longitud),
-    description: raw.descripcion || "Sin descripcion.",
+    exact: raw.ubicacion_aproximada === false,
+    description: raw.descripcion || "",
     photoPath: raw.foto_url,
     photoUrl: assetUrl(raw.foto_url),
     createdAt: raw.fecha_creacion,
@@ -108,7 +94,8 @@ export function mapAnimal(raw) {
     name: animalTitle(raw),
     customName: raw.nombre ?? "",
     species,
-    breed: color,
+    breedId: raw.raza ?? null,
+    breed: BREEDS.find((breed) => breed.id === raw.raza)?.displayName ?? "",
     color,
     avatar: species === "Gato" ? "cat" : "husky",
     photoPath: raw.foto_principal,
@@ -117,11 +104,10 @@ export function mapAnimal(raw) {
     confirmations: raw.cantidad_confirmaciones ?? 0,
     latitude: Number(raw.ultima_latitud),
     longitude: Number(raw.ultima_longitud),
-    lastSeen: formatCoordinates(raw.ultima_latitud, raw.ultima_longitud),
+    isDiscoverer: raw.es_descubridor === true,
     lastSeenAgo: formatRelativeTime(raw.fecha_ultimo_avistamiento),
     lastSeenAt: raw.fecha_ultimo_avistamiento,
-    description: latest?.description || "Sin descripcion disponible.",
-    discovererId: raw.id_descubridor,
+    description: latest?.description || "",
     firstSeenAt: raw.fecha_primer_avistamiento,
     history,
     raw,
@@ -147,7 +133,7 @@ export function mapAchievement(raw) {
     category: raw.categoria ?? "general",
     categoryLabel: raw.categoria_titulo ?? "General",
     rarity: raw.rareza ?? "common",
-    rarityLabel: raw.rareza_titulo ?? "Comun",
+    rarityLabel: raw.rareza_titulo ?? "Común",
     hidden: Boolean(raw.oculto),
     unlockedAt: raw.fecha_desbloqueo ?? null,
     value: `${progress}/${goal}`,
@@ -164,12 +150,37 @@ export function mapAchievementsResponse(raw) {
   };
 }
 
+export function mapActivity(raw) {
+  return {
+    type: raw.tipo,
+    date: raw.fecha,
+    animal: raw.animal ? mapAnimal(raw.animal) : null,
+    xp: raw.xp ?? 0,
+    achievement: raw.tipo === "logro" ? mapAchievement({ ...raw, completado: true }) : null,
+  };
+}
+
+export function mapCatch(raw) {
+  return {
+    animal: mapAnimal(raw.animal),
+    sighting: mapSighting(raw.avistamiento),
+    isNewAnimal: raw.es_animal_nuevo,
+    isNewBreed: raw.raza_nueva,
+    isRare: raw.raza_rara,
+    xp: raw.xp_ganado,
+    points: raw.puntos_totales,
+    level: raw.nivel_actual,
+    leveledUp: raw.subio_nivel,
+    achievements: (raw.logros_nuevos ?? []).map(mapAchievement),
+  };
+}
+
 export function mapUser(raw) {
   if (!raw) return null;
   const level = raw.nivel_actual ?? 1;
   const points = raw.puntos_totales ?? 0;
-  const floor = levelFloor[level] ?? 0;
-  const next = nextLevelAt[level];
+  const floor = LEVELS[level - 1]?.xp ?? 0;
+  const next = nextLevelXp(level);
   const progress = next ? Math.max(0, Math.min(100, ((points - floor) / (next - floor)) * 100)) : 100;
 
   return {
@@ -178,9 +189,11 @@ export function mapUser(raw) {
     email: raw.email,
     isAdmin: raw.is_admin === true,
     points,
-    achievementPoints: raw.puntos_logros ?? 0,
+    achievementPoints: raw.patitas ?? raw.puntos_logros ?? 0,
+    avatar: raw.avatar ?? null,
+    frame: raw.marco ?? null,
     level,
-    rank: rankByLevel[level] ?? "Explorador",
+    rank: LEVELS[level - 1]?.title ?? "Explorador",
     xpProgress: progress,
     xpLabel: next ? `${points} / ${next} pts` : `${points} pts`,
     animalsDiscovered: raw.animales_descubiertos ?? 0,

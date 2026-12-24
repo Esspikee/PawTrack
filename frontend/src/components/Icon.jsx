@@ -15,7 +15,6 @@ const icons = {
   mail: "M1 3h14v11H1V3Zm2 3v6h10V6l-5 4-5-4Zm1-1 4 3 4-3H4Z",
   map: "M1 2h3l4 2 4-2h3v12h-3l-4-2-4 2H1V2Zm3 2v8l3-2V6L4 4Zm5 2v4l3 2V4L9 6Z",
   mapPin: "M5 1h6v2h2v2h2v5h-2v2h-2v2H9v2H7v-2H5v-2H3v-2H1V5h2V3h2V1Zm3 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
-  menu: "M1 2h14v3H1V2Zm0 5h14v3H1V7Zm0 5h14v3H1v-3Z",
   paw: "M2 1h3v4H2V1Zm9 0h3v4h-3V1ZM0 6h4v4H0V6Zm12 0h4v4h-4V6Zm-7 4h2V8h2v2h2v2h2v4H3v-4h2v-2Z",
   plus: "M6 1h4v5h5v4h-5v5H6v-5H1V6h5V1Z",
   search: "M3 1h7v2h2v2h2v5h-2v2h-2v2H3v-2H1V3h2V1Zm1 3v7h6V9h2V5h-2V3H4v1Zm7 8h3v2h2v2h-4v-2h-1v-2Z",

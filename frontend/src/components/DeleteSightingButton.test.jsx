@@ -7,17 +7,17 @@ import { api } from "../services/api";
 import DeleteSightingButton from "./DeleteSightingButton";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-function mount(userId = "me") {
+function mount(isMine = true, currentUser = { id: "me" }) {
   const onDeleted = vi.fn();
-  render(<PawTrackContext.Provider value={{ currentUser: userId ? { id: userId } : null,
+  render(<PawTrackContext.Provider value={{ currentUser,
     loadAnimals: vi.fn().mockResolvedValue([]), loadCurrentUser: vi.fn().mockRejectedValue(new Error("offline")),
     loadAchievements: vi.fn().mockResolvedValue([]) }}>
-    <DeleteSightingButton sighting={{ id: "s", userId: "me" }} onDeleted={onDeleted} />
+    <DeleteSightingButton sighting={{ id: "s", isMine }} onDeleted={onDeleted} />
   </PawTrackContext.Provider>);
   return onDeleted;
 }
-it.each([null, "other"])("hides deletion for non-author %s", (id) => {
-  mount(id);
+it.each([[true, null], [false, { id: "me" }]])("hides deletion when mine=%s and user=%o", (isMine, user) => {
+  mount(isMine, user);
   expect(screen.queryByRole("button")).toBeNull();
 });
 it("requires confirmation", async () => {
@@ -45,6 +45,6 @@ it("keeps the sighting visible when deletion fails", async () => {
 });
 
 it("shows deletion controls for an administrator viewing another author", () => {
-  render(<PawTrackContext.Provider value={{ currentUser: { id: "admin", isAdmin: true } }}><DeleteSightingButton sighting={{ id: "s", userId: "author" }} /></PawTrackContext.Provider>);
+  render(<PawTrackContext.Provider value={{ currentUser: { id: "admin", isAdmin: true } }}><DeleteSightingButton sighting={{ id: "s", isMine: false }} /></PawTrackContext.Provider>);
   expect(screen.getByRole("button")).toBeTruthy();
 });

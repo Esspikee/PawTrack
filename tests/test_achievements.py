@@ -3,7 +3,7 @@ import os
 import sys
 import types
 import unittest
-import json
+import re
 from pathlib import Path
 
 from sqlalchemy import create_engine
@@ -13,15 +13,41 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-that-is-long-enough")
 sys.modules.setdefault("dotenv", types.SimpleNamespace(load_dotenv=lambda *args, **kwargs: None))
 
-from achievements import BREEDS, evaluate_user_achievements
+from achievements import BREEDS, breed_from_old_description, evaluate_user_achievements
+from levels import LEVELS
 import models
+from shop import SHOP_ITEMS
 
 
 class AchievementEngineTest(unittest.TestCase):
-    def test_frontend_codex_aliases_match_backend_achievements(self):
-        aliases_path = Path(__file__).resolve().parents[1] / "frontend/src/data/breedAliases.json"
-        aliases = json.loads(aliases_path.read_text(encoding="utf-8"))
-        self.assertEqual(aliases, {breed["id"]: breed["aliases"] for breed in BREEDS})
+    def test_frontend_and_backend_share_the_same_breeds(self):
+        source = (Path(__file__).resolve().parents[1] / "frontend/src/data/breeds.js").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'id: "([^"]+)"', source), [breed["id"] for breed in BREEDS])
+
+    def test_frontend_and_backend_share_levels_and_shop(self):
+        data = Path(__file__).resolve().parents[1] / "frontend/src/data"
+        levels = re.findall(r'title: "([^"]+)", xp: (\d+)', (data / "levels.js").read_text(encoding="utf-8"))
+        self.assertEqual([(title, int(xp)) for title, xp in levels], [(title, xp) for _, title, xp in LEVELS])
+        shop = re.findall(r'id: "([^"]+)"', (data / "shop.js").read_text(encoding="utf-8"))
+        self.assertEqual(shop, [item["id"] for item in SHOP_ITEMS])
+
+    def test_five_quick_finds_no_longer_pay_like_a_long_game(self):
+        for species, breed in (("Perro", "husky"), ("Perro", "golden"), ("Perro", "pug"), ("Gato", "persa"), ("Gato", "siames")):
+            self.add_animal_with_sightings(models.EspeciePermitida(species), "gris", breed=breed)
+        evaluate_user_achievements(self.user, self.db)
+        self.assertLessEqual(self.user.puntos_logros, 40)
+
+    def test_only_an_exact_breed_name_is_kept_from_old_descriptions(self):
+        dog, cat = models.EspeciePermitida.PERRO, models.EspeciePermitida.GATO
+        self.assertEqual(breed_from_old_description("Husky. Muy amigable", dog), "husky")
+        self.assertEqual(breed_from_old_description("jusky", dog), "husky")
+        for text, species in (("No es un persa", cat), ("Junto a los pugilistas", dog), ("Husky", cat), ("", dog)):
+            self.assertIsNone(breed_from_old_description(text, species), text)
+
+    def test_words_in_name_color_or_description_never_unlock_a_breed(self):
+        self.add_animal_with_sightings(models.EspeciePermitida.GATO, "negro persa bengali")
+        achievements = evaluate_user_achievements(self.user, self.db)
+        self.assertFalse(self.achievement_by_id(achievements, "new_discovery")["completado"])
 
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -43,12 +69,13 @@ class AchievementEngineTest(unittest.TestCase):
         models.Base.metadata.drop_all(bind=self.engine)
         self.engine.dispose()
 
-    def add_animal_with_sightings(self, species, text, count=1, created_at=None):
+    def add_animal_with_sightings(self, species, text, count=1, created_at=None, breed=None):
         created_at = created_at or datetime(2026, 7, 1, tzinfo=timezone.utc)
         animal = models.Animal(
             id_descubridor=self.user.id_usuario,
             especie=species,
             color_principal=text,
+            raza=breed,
             fecha_primer_avistamiento=created_at,
             fecha_ultimo_avistamiento=created_at,
             total_avistamientos=count,
@@ -72,8 +99,8 @@ class AchievementEngineTest(unittest.TestCase):
     def achievement_by_id(self, achievements, achievement_id):
         return next(item for item in achievements if item["clave"] == achievement_id)
 
-    def test_unlocks_husky_achievement_with_typo_alias_once(self):
-        self.add_animal_with_sightings(models.EspeciePermitida.PERRO, "jusky", count=3)
+    def test_unlocks_husky_achievement_once(self):
+        self.add_animal_with_sightings(models.EspeciePermitida.PERRO, "gris", count=3, breed="husky")
 
         first_pass = evaluate_user_achievements(self.user, self.db)
         pack_caller = self.achievement_by_id(first_pass, "three_huskies")
@@ -98,15 +125,15 @@ class AchievementEngineTest(unittest.TestCase):
         self.assertEqual(hidden["descripcion"], "Logro oculto")
 
     def test_completed_hidden_achievement_reveals_content_and_awards_patitas(self):
-        self.add_animal_with_sightings(models.EspeciePermitida.GATO, "Bengali", count=1)
+        self.add_animal_with_sightings(models.EspeciePermitida.GATO, "dorado", breed="bengali")
 
         achievements = evaluate_user_achievements(self.user, self.db)
         hidden = self.achievement_by_id(achievements, "lucky_encounter")
 
         self.assertTrue(hidden["completado"])
         self.assertEqual(hidden["titulo"], "Encuentro afortunado")
-        self.assertEqual(hidden["patitas"], 100)
-        self.assertGreaterEqual(self.user.puntos_logros, 100)
+        self.assertEqual(hidden["patitas"], 25)
+        self.assertGreaterEqual(self.user.puntos_logros, 25)
 
 
 if __name__ == "__main__":

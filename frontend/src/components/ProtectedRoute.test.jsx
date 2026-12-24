@@ -49,7 +49,7 @@ describe("ProtectedRoute", () => {
   it("shows a verification state while a token is being checked", () => {
     setToken("pending-token");
     render(<TestRoutes context={{ ...baseContext, authenticated: true, userLoading: true }} />);
-    expect(screen.getByText("Verificando sesion...")).toBeTruthy();
+    expect(screen.getByText("Verificando sesión...")).toBeTruthy();
   });
 
   it("redirects when the token exists but app auth has been cleared", () => {

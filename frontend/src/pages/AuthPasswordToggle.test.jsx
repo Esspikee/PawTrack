@@ -29,27 +29,27 @@ describe("password visibility controls", () => {
   it("toggles the login password field", async () => {
     renderAuth(<LoginForm />);
 
-    const password = screen.getByLabelText("Contrasena");
+    const password = screen.getByLabelText("Contraseña");
     expect(password.type).toBe("password");
 
-    await userEvent.click(screen.getByRole("button", { name: "Mostrar contrasena" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mostrar contraseña" }));
     expect(password.type).toBe("text");
 
-    await userEvent.click(screen.getByRole("button", { name: "Ocultar contrasena" }));
+    await userEvent.click(screen.getByRole("button", { name: "Ocultar contraseña" }));
     expect(password.type).toBe("password");
   });
 
   it("toggles register password fields independently", async () => {
     renderAuth(<Register />);
 
-    const password = screen.getByLabelText("Contrasena");
-    const confirmation = screen.getByLabelText("Confirmar contrasena");
+    const password = screen.getByLabelText("Contraseña");
+    const confirmation = screen.getByLabelText("Confirmar contraseña");
 
-    await userEvent.click(screen.getByRole("button", { name: "Mostrar contrasena" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mostrar contraseña" }));
     expect(password.type).toBe("text");
     expect(confirmation.type).toBe("password");
 
-    await userEvent.click(screen.getByRole("button", { name: "Mostrar confirmacion de contrasena" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mostrar confirmación de contraseña" }));
     expect(password.type).toBe("text");
     expect(confirmation.type).toBe("text");
   });

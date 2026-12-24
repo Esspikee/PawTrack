@@ -1,7 +1,8 @@
 import { readLanguagePreference, resolveLocale } from "../i18n/translate";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AUTH_TOKEN_CLEARED_EVENT, api, clearToken, getToken, hasToken, setToken } from "../services/api";
-import { mapAchievementsResponse, mapAnimal, mapSighting, mapUser } from "../utils/dataMappers";
+import { AUTH_TOKEN_CLEARED_EVENT, api, clearToken, getToken, hasToken, setToken, tokenNeedsRenewal } from "../services/api";
+import { clearDraft } from "../utils/catchDraft";
+import { mapAchievementsResponse, mapAnimal, mapCatch, mapSighting, mapUser } from "../utils/dataMappers";
 import { PawTrackContext } from "./usePawTrack";
 
 export function PawTrackProvider({ children }) {
@@ -13,7 +14,7 @@ export function PawTrackProvider({ children }) {
   const [recentAchievement, setRecentAchievement] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [authenticated, setAuthenticated] = useState(hasToken());
-  const [animalsLoading, setAnimalsLoading] = useState(true);
+  const [animalsLoading, setAnimalsLoading] = useState(hasToken());
   const [userLoading, setUserLoading] = useState(hasToken());
   const [animalsError, setAnimalsError] = useState("");
   const [userError, setUserError] = useState("");
@@ -32,20 +33,27 @@ export function PawTrackProvider({ children }) {
   }, []);
 
   const loadAnimals = useCallback(async () => {
+    const sessionToken = getToken();
+    if (!sessionToken) {
+      setAnimals([]);
+      setAnimalsLoading(false);
+      return [];
+    }
     setAnimalsLoading(true);
     setAnimalsError("");
     try {
-      const data = await api.listAnimals();
-      const mapped = data
+      const mapped = (await api.listAnimals())
         .map(mapAnimal)
         .sort((a, b) => new Date(b.lastSeenAt) - new Date(a.lastSeenAt));
+      if (getToken() !== sessionToken) return [];
       setAnimals(mapped);
       return mapped;
     } catch (error) {
+      if (getToken() !== sessionToken) return [];
       setAnimalsError(error.message);
       throw error;
     } finally {
-      setAnimalsLoading(false);
+      if (getToken() === sessionToken) setAnimalsLoading(false);
     }
   }, []);
 
@@ -134,24 +142,30 @@ export function PawTrackProvider({ children }) {
   }, [showAchievementToast]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => loadAnimals().catch(() => {}), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadAnimals]);
-
-  useEffect(() => {
     if (authenticated) {
-      const timer = window.setTimeout(() => {
+      const timer = window.setTimeout(async () => {
+        // Before the other requests, which are dropped if the token changes under them.
+        const token = getToken();
+        if (tokenNeedsRenewal(token)) {
+          const renewed = await api.renewSession().catch(() => null);
+          if (renewed && getToken() === token) setToken(renewed.access_token);
+        }
+        if (!hasToken()) return;
+        loadAnimals().catch(() => {});
         loadCurrentUser().catch(() => {});
         loadAchievements().catch(() => {});
       }, 0);
       return () => window.clearTimeout(timer);
     }
     return undefined;
-  }, [authenticated, loadAchievements, loadCurrentUser]);
+  }, [authenticated, loadAchievements, loadAnimals, loadCurrentUser]);
 
   useEffect(() => {
     const handleTokenCleared = () => {
       setAuthenticated(false);
+      setAnimals([]);
+      setAnimalsError("");
+      setAnimalsLoading(false);
       achievementsRef.current = [];
       setAchievements([]);
       setAchievementCategories([]);
@@ -185,30 +199,15 @@ export function PawTrackProvider({ children }) {
 
   const register = useCallback((data) => api.register(data), []);
 
-  const logout = useCallback(() => {
-    clearToken();
-    setAuthenticated(false);
-    achievementsRef.current = [];
-    setAchievements([]);
-    setAchievementCategories([]);
-    setAchievementPoints(0);
-    setAchievementRarities([]);
-    setCurrentUser(null);
-    clearRecentAchievement();
-  }, [clearRecentAchievement]);
+  // Clearing the token fires AUTH_TOKEN_CLEARED_EVENT, which empties the session above.
+  const logout = useCallback(() => { clearDraft(); clearToken(); }, []);
 
-  const createAnimal = useCallback(async (payload) => {
-    const animal = mapAnimal(await api.createAnimal(payload));
-    setAnimals((items) => [animal, ...items.filter((item) => item.id !== animal.id)]);
-    // The write already succeeded. A failed refresh must not invite a duplicate retry.
-    await Promise.allSettled([loadCurrentUser(), loadAchievements({ notify: true })]);
-    return animal;
-  }, [loadAchievements, loadCurrentUser]);
-
-  const addSighting = useCallback(async (animalId, payload) => {
-    const sighting = mapSighting(await api.addSighting(animalId, payload));
-    await Promise.allSettled([loadAnimals(), loadCurrentUser(), loadAchievements({ notify: true })]);
-    return sighting;
+  const catchAnimal = useCallback(async (payload) => {
+    const result = mapCatch(await api.catchAnimal(payload));
+    // The catch is saved. Refresh in the background so the result shows at once
+    // and a failed refresh never invites a second attempt.
+    Promise.allSettled([loadAnimals(), loadCurrentUser(), loadAchievements()]);
+    return result;
   }, [loadAchievements, loadAnimals, loadCurrentUser]);
 
   const loadAnimalDetail = useCallback(async (animalId) => mapAnimal(await api.getAnimal(animalId)), []);
@@ -219,7 +218,6 @@ export function PawTrackProvider({ children }) {
   }, []);
 
   const value = useMemo(() => ({
-    addSighting,
     achievementCategories,
     achievementPoints,
     achievementRarities,
@@ -229,7 +227,7 @@ export function PawTrackProvider({ children }) {
     animalsLoading,
     authenticated,
     clearRecentAchievement,
-    createAnimal,
+    catchAnimal,
     currentUser,
     loadAchievements,
     loadAnimalDetail,
@@ -246,7 +244,6 @@ export function PawTrackProvider({ children }) {
     userError,
     userLoading,
   }), [
-    addSighting,
     achievementCategories,
     achievementPoints,
     achievementRarities,
@@ -256,7 +253,7 @@ export function PawTrackProvider({ children }) {
     animalsLoading,
     authenticated,
     clearRecentAchievement,
-    createAnimal,
+    catchAnimal,
     currentUser,
     loadAchievements,
     loadAnimalDetail,

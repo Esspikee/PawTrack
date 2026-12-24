@@ -1,64 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
-import { buildCodex } from "../utils/codex";
 import { usePawTrack } from "../context/usePawTrack";
-
-const emptyCodex = buildCodex();
+import { api } from "../services/api";
+import { buildCodex } from "../utils/codex";
+import { mapSighting } from "../utils/dataMappers";
 
 export function useCodexData() {
-  const {
-    animals,
-    animalsError,
-    animalsLoading,
-    currentUser,
-    loadHistory,
-  } = usePawTrack();
-  const [historiesByAnimalId, setHistoriesByAnimalId] = useState({});
-  const [historyError, setHistoryError] = useState("");
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const { animals, animalsError, animalsLoading, currentUser } = usePawTrack();
+  const userId = currentUser?.id;
+  const [own, setOwn] = useState({ error: "", sightings: null });
 
+  // `animals` changes after every catch or deletion, which is when this must reload.
   useEffect(() => {
+    if (!userId) return undefined;
     let active = true;
-
-    if (!currentUser || animalsLoading) {
-      return () => { active = false; };
-    }
-
-    Promise.resolve()
-      .then(() => {
-        if (active) {
-          setHistoryLoading(true);
-          setHistoryError("");
-        }
-        return Promise.all(animals.map(async (animal) => {
-          const history = await loadHistory(animal.id);
-          return [animal.id, history];
-        }));
-      })
-      .then((entries) => {
-        if (active) setHistoriesByAnimalId(Object.fromEntries(entries));
-      })
-      .catch((error) => {
-        if (active) setHistoryError(error.message);
-      })
-      .finally(() => {
-        if (active) setHistoryLoading(false);
-      });
-
+    api.getMySightings()
+      .then((rows) => { if (active) setOwn({ error: "", sightings: rows.map(mapSighting) }); })
+      .catch((error) => { if (active) setOwn((current) => ({ ...current, error: error.message })); });
     return () => { active = false; };
-  }, [animals, animalsLoading, currentUser, loadHistory]);
+  }, [animals, userId]);
 
-  const codex = useMemo(() => {
-    if (!currentUser) return emptyCodex;
-    return buildCodex({
-      animals,
-      currentUserId: currentUser.id,
-      historiesByAnimalId,
-    });
-  }, [animals, currentUser, historiesByAnimalId]);
-
-  return {
-    codex,
-    error: animalsError || historyError,
-    loading: animalsLoading || Boolean(currentUser && historyLoading),
-  };
+  const codex = useMemo(() => buildCodex({ animals, sightings: own.sightings ?? [] }), [animals, own.sightings]);
+  const error = animalsError || own.error;
+  return { codex, error, loading: animalsLoading || Boolean(userId && !own.sightings && !error) };
 }

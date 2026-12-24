@@ -1,6 +1,6 @@
 import { useTranslation } from "../i18n/useTranslation";
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Icon from "../components/Icon";
 import PixelButton from "../components/PixelButton";
 import TopBar from "../components/TopBar";
@@ -29,7 +29,7 @@ function LoginForm() {
       await login(form.email.trim(), form.password);
       navigate(location.state?.from || "/dashboard", { replace: true });
     } catch (loginError) {
-      setError(loginError.status === 401 ? t("Correo o contrasena incorrectos.") : loginError.message);
+      setError(loginError.status === 401 ? t("Correo o contraseña incorrectos.") : loginError.message);
     } finally {
       setSubmitting(false);
     }
@@ -37,13 +37,13 @@ function LoginForm() {
 
   return (
     <main className="auth-screen">
-      <TopBar backTo="/" title={t("Iniciar sesion")} />
+      <TopBar backTo="/" title={t("Iniciar sesión")} />
       <section className="auth-card">
         <form className="auth-form" onSubmit={handleSubmit}>
           {location.state?.message && <p className="form-message success">{location.state.message}</p>}
           {error && <p className="form-message error" role="alert">{t(error)}</p>}
 
-          <label>{t("Correo electronico")}<span className="input-wrap">
+          <label>{t("Correo electrónico")}<span className="input-wrap">
               <input
                 autoComplete="email"
                 name="email"
@@ -57,7 +57,7 @@ function LoginForm() {
             </span>
           </label>
 
-          <label>{t("Contrasena")}<span className="input-wrap">
+          <label>{t("Contraseña")}<span className="input-wrap">
               <input
                 autoComplete="current-password"
                 name="password"
@@ -68,7 +68,7 @@ function LoginForm() {
                 value={form.password}
               />
               <button
-                aria-label={showPassword ? t("Ocultar contrasena") : t("Mostrar contrasena")}
+                aria-label={showPassword ? t("Ocultar contraseña") : t("Mostrar contraseña")}
                 className="password-toggle"
                 onClick={() => setShowPassword((current) => !current)}
                 type="button"
@@ -79,9 +79,11 @@ function LoginForm() {
           </label>
 
           <PixelButton className="full-width" disabled={submitting} type="submit">
-            {submitting ? t("Conectando...") : t("Iniciar sesion")}
+            {submitting ? t("Conectando...") : t("Iniciar sesión")}
           </PixelButton>
         </form>
+
+        <p className="auth-switch"><Link to="/recover">{t("¿Olvidaste tu contraseña?")}</Link></p>
 
         <div className="auth-separator">
           <span />
@@ -89,8 +91,8 @@ function LoginForm() {
           <span />
         </div>
 
-        <p className="auth-switch">{t("No tienes cuenta?")}</p>
-        <PixelButton className="full-width" to="/register" variant="secondary">{t("Registrate")}</PixelButton>
+        <p className="auth-switch">{t("¿No tienes cuenta?")}</p>
+        <PixelButton className="full-width" to="/register" variant="secondary">{t("Regístrate")}</PixelButton>
       </section>
     </main>
   );

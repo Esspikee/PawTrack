@@ -10,9 +10,9 @@ export function distanceKm(a, b) {
     + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin((rad(b.longitude) - rad(a.longitude)) / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
-export function distanceLabel(distance) {
+export function distanceLabel(distance, t) {
   if (distance == null) return null;
-  return distance < 1 ? `A ${Math.round(distance * 100) * 10} m` : `A ${distance.toFixed(1)} km`;
+  return distance < 1 ? t("A {0} m", { 0: Math.round(distance * 100) * 10 }) : t("A {0} km", { 0: distance.toFixed(1) });
 }
 export function sortNearby(animals, position) {
   return animals.map(animal => ({ ...animal, distance: distanceKm(position, animal) }))

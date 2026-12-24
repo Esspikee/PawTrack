@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import DeleteSightingButton from "../components/DeleteSightingButton";
+import { PlaceToggle } from "../components/PlaceMap";
 import StatusPanel from "../components/StatusPanel";
 import TopBar from "../components/TopBar";
 import { usePawTrack } from "../context/usePawTrack";
@@ -24,7 +25,7 @@ export default function MySightings() {
       if (active) { setLoading(true); setError(""); }
       return api.getMySightings();
     }).then((rows) => {
-      if (active) setSightings(rows.map(mapSighting).filter((row) => row.userId === currentUser?.id));
+      if (active) setSightings(rows.map(mapSighting));
     }).catch((failure) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -42,9 +43,9 @@ export default function MySightings() {
             {animals.find((animal) => animal.id === sighting.animalId)?.name || t("Ver animal")}
           </Link>
           <small>{dateTime(sighting.createdAt).date} · {dateTime(sighting.createdAt).time}</small>
-          <p>{sighting.description}</p>
-          <small>{sighting.location}</small>
+          <p>{sighting.description || t("Sin descripción.")}</p>
           {sighting.photoUrl && <img className="history-photo" src={sighting.photoUrl} alt={t("Tu avistamiento")} />}
+          <PlaceToggle place={sighting} />
           <DeleteSightingButton sighting={sighting} onDeleted={(deleted) => {
             setSightings((items) => items.filter((item) => item.id !== deleted.id));
             setNotice(t("Avistamiento eliminado."));

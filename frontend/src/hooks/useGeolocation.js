@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const IOS_LOCATION_HINT = "En iPhone toca Localizar para permitir el GPS. Si no aparece, escribe las coordenadas manualmente.";
-
 function locationErrorMessage(error) {
   if (error?.reason === "insecure") {
-    return "Para usar GPS en iPhone, abre PawTrack con HTTPS o desde localhost. Tambien puedes escribir las coordenadas.";
+    return "Para usar GPS en iPhone, abre PawTrack con HTTPS o desde localhost.";
   }
   if (error?.code === 1) {
-    return "Permiso de ubicacion denegado. En iPhone revisa Ajustes > Privacidad y seguridad > Localizacion > Safari o PawTrack. Tambien puedes escribir las coordenadas.";
+    return "Permiso de ubicación denegado. En iPhone revisa Ajustes > Privacidad y seguridad > Localización > Safari o PawTrack.";
   }
-  if (error?.code === 2) return "No fue posible determinar tu ubicacion. Intenta moverte a un lugar con mejor senal o escribe las coordenadas.";
-  if (error?.code === 3) return "La ubicacion tardo demasiado. Intenta otra vez o escribe las coordenadas manualmente.";
-  return "La geolocalizacion no esta disponible en este dispositivo.";
+  if (error?.code === 2) return "No fue posible determinar tu ubicación. Intenta moverte a un lugar con mejor señal.";
+  if (error?.code === 3) return "La ubicación tardó demasiado. Intenta otra vez.";
+  return "La geolocalización no está disponible en este dispositivo.";
 }
 
 function isAppleMobileDevice() {
@@ -51,12 +49,13 @@ export function useGeolocation({ auto = true } = {}) {
   const [coordinates, setCoordinates] = useState({ latitude: "", longitude: "" });
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState("");
-  const [locationHint, setLocationHint] = useState(() => (isAppleMobileDevice() ? IOS_LOCATION_HINT : ""));
+  const [accuracy, setAccuracy] = useState(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
   const isAppleMobile = isAppleMobileDevice();
 
-  const locate = useCallback(async () => {
+  // `fresh` is for catches: the reading must say where the player is now.
+  const locate = useCallback(async ({ fresh = false } = {}) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     const isActiveRequest = () => mountedRef.current && requestIdRef.current === requestId;
@@ -64,17 +63,15 @@ export function useGeolocation({ auto = true } = {}) {
 
     if (!support.ok) {
       setLocationError(locationErrorMessage(support.error));
-      setLocationHint("Puedes escribir latitud y longitud manualmente.");
       return null;
     }
 
     setLocating(true);
     setLocationError("");
-    setLocationHint("");
 
-    const balancedOptions = { enableHighAccuracy: false, maximumAge: 60000, timeout: isAppleMobile ? 9000 : 6000 };
-    const preciseOptions = { enableHighAccuracy: true, maximumAge: 30000, timeout: isAppleMobile ? 20000 : 12000 };
-    const attempts = isAppleMobile ? [balancedOptions, preciseOptions] : [preciseOptions, balancedOptions];
+    const balancedOptions = { enableHighAccuracy: false, maximumAge: fresh ? 5000 : 60000, timeout: isAppleMobile ? 9000 : 6000 };
+    const preciseOptions = { enableHighAccuracy: true, maximumAge: fresh ? 5000 : 30000, timeout: isAppleMobile ? 20000 : 12000 };
+    const attempts = isAppleMobile && !fresh ? [balancedOptions, preciseOptions] : [preciseOptions, balancedOptions];
     let lastError = null;
 
     try {
@@ -82,11 +79,12 @@ export function useGeolocation({ auto = true } = {}) {
         try {
           const position = await getCurrentPosition(options);
           const nextCoordinates = normalizeCoordinates(position);
+          const nextAccuracy = position.coords.accuracy ?? null;
           if (isActiveRequest()) {
             setCoordinates(nextCoordinates);
-            setLocationHint("");
+            setAccuracy(nextAccuracy);
           }
-          return nextCoordinates;
+          return { ...nextCoordinates, accuracy: nextAccuracy };
         } catch (error) {
           lastError = error;
         }
@@ -95,7 +93,6 @@ export function useGeolocation({ auto = true } = {}) {
       if (isActiveRequest()) {
         const failure = isInsecureContext() ? { reason: "insecure" } : lastError;
         setLocationError(locationErrorMessage(failure));
-        setLocationHint("Puedes continuar escribiendo latitud y longitud manualmente.");
       }
       return null;
     } finally {
@@ -123,11 +120,10 @@ export function useGeolocation({ auto = true } = {}) {
   }, [auto, isAppleMobile, locate]);
 
   return {
+    accuracy,
     coordinates,
     locate,
     locating,
     locationError,
-    locationHint,
-    setCoordinates,
   };
 }

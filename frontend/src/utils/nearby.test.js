@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { translate } from "../i18n/translate";
 import { distanceKm, distanceLabel, sortNearby, validPosition } from "./nearby";
 
 describe("nearby discovery", () => {
@@ -12,7 +13,8 @@ describe("nearby discovery", () => {
     const animals = [{ id: "far", latitude: 1, longitude: 0 }, { id: "near", latitude: 0, longitude: .01 }];
     expect(distanceKm(position, animals[0])).toBeCloseTo(111.195, 2);
     expect(sortNearby(animals, position).map(a => a.id)).toEqual(["near", "far"]);
-    expect(distanceLabel(.25)).toBe("A 250 m");
+    expect(distanceLabel(.25, (text, values) => translate("es", text, values))).toBe("A 250 m");
+    expect(distanceLabel(1.26, (text, values) => translate("en", text, values))).toBe("1.3 km away");
     expect(distanceLabel(null)).toBeNull();
   });
   it("falls back to recent sightings without location permission", () => {
