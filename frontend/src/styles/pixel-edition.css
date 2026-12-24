@@ -244,6 +244,12 @@ a.collection-row:hover { background: var(--panel-soft); }
 .nearby-map-marker span { display: grid; place-items: start center; width: 40px; height: 46px; padding: 5px 5px 11px; color: #fff; background: var(--blue); border: 2px solid #111b3b; clip-path: polygon(6px 0, calc(100% - 6px) 0, calc(100% - 6px) 3px, 100% 3px, 100% calc(100% - 10px), 65% calc(100% - 10px), 65% 100%, 35% 100%, 35% calc(100% - 10px), 0 calc(100% - 10px), 0 3px, 6px 3px); }
 .nearby-map-marker svg { display: block; width: 24px; height: 24px; }
 .nearby-map-marker.is-selected span { color: #101933; background: var(--green-light); }
+.nearby-zone-marker { border: 0; background: transparent; display: grid; place-items: center; }
+.nearby-zone-marker span { position: relative; display: grid; place-items: center; width: 34px; height: 34px; color: #fff; background: #5b2fd0; border: 2px solid #fff; border-radius: 50%; }
+.nearby-zone-marker svg { display: block; width: 20px; height: 20px; }
+.nearby-zone-marker b { position: absolute; top: -9px; right: -11px; min-width: 20px; height: 20px; padding: 0 4px; border: 2px solid #fff; border-radius: 10px; background: #111b3b; color: #fff; font: 700 13px/16px var(--font-ui); text-align: center; }
+.nearby-zone-marker.is-selected span { color: #101933; background: var(--green-light); border-color: #111b3b; }
+.nearby-zone-marker:focus-visible { outline: 3px solid #111b3b; outline-offset: 2px; }
 .nearby-map-marker:focus-visible { outline: 3px solid #111b3b; outline-offset: 2px; }
 .nearby-selection { border: 2px solid var(--blue); background: var(--panel); padding: 12px; display: grid; gap: 12px; }
 .nearby-selection .selected-animal { align-items: center; gap: 12px; }

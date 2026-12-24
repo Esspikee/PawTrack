@@ -180,23 +180,52 @@ class CatchTest(GameTestCase):
         for path in ("/animales/", f"/animales/{animal}", f"/animales/{animal}/historial", "/usuarios/me/animales", f"/avistamientos/{sighting}/confirmaciones"):
             self.assertEqual(self.client.get(path).status_code, 401, path)
 
-    def test_other_players_get_an_approximate_place_and_no_author(self):
+    def test_other_players_get_a_zone_and_no_author(self):
         animal = self.catch(self.ana, **DOG).json()["animal"]["id_animal"]
+        real = (HERE["latitud"], HERE["longitud"])
+
+        def places(who):
+            listed = self.client.get("/animales/", headers=who).json()[0]
+            near = self.client.get("/animales/", headers=who, params={"latitud": 4.71, "longitud": -74.07}).json()[0]
+            detail = self.client.get(f"/animales/{animal}", headers=who).json()
+            sightings = [*detail["avistamientos"], *self.client.get(f"/animales/{animal}/historial", headers=who).json()]
+            for item in (listed, near, detail):
+                yield item["ultima_latitud"], item["ultima_longitud"], item["ubicacion_aproximada"], item["radio_zona_m"]
+            for item in sightings:
+                yield item["latitud"], item["longitud"], item["ubicacion_aproximada"], item["radio_zona_m"]
+
+        self.assertEqual(set(places(self.beto)), {(*approximate_location(*real), True, 50)})
+        self.assertNotEqual(approximate_location(*real), real)
+        self.assertEqual(set(places(self.ana)), {(*real, False, 0)})
         for path in ("/animales/", f"/animales/{animal}", f"/animales/{animal}/historial"):
             body = self.client.get(path, headers=self.beto).text
-            self.assertNotIn("4.711,", body, path)
-            self.assertNotIn("-74.0721", body, path)
             self.assertNotIn("id_usuario", body, path)
             self.assertNotIn("id_descubridor", body, path)
-        own = self.client.get("/usuarios/me/avistamientos", headers=self.ana).json()[0]
-        self.assertEqual((own["latitud"], own["es_mio"], own["ubicacion_aproximada"]), (4.711, True, False))
 
-    def test_approximate_place_is_stable_and_stays_close(self):
-        for lat, lon in ((4.711, -74.0721), (60.17, 24.94), (-33.45, -70.66), (0, 0)):
-            blurred = approximate_location("animal", lat, lon)
-            self.assertEqual(blurred, approximate_location("animal", lat, lon))
-            self.assertLess(distance_m(lat, lon, *blurred), 650)
-        self.assertNotEqual(approximate_location("a", 4.711, -74.0721), approximate_location("b", 4.711, -74.0721))
+    def test_the_discoverer_only_gets_a_zone_once_someone_else_saw_it_last(self):
+        animal = self.catch(self.ana, **DOG).json()["animal"]["id_animal"]
+        there = {"latitud": 4.7115, "longitud": -74.0725}
+        self.assertEqual(self.catch(self.beto, **there, id_animal=animal).status_code, 200)
+        for path in (f"/animales/{animal}", "/animales/", "/usuarios/me/animales"):
+            for who, exact in ((self.ana, False), (self.beto, True)):
+                body = self.client.get(path, headers=who).json()
+                item = body if isinstance(body, dict) else body[0]
+                expected = tuple(there.values()) if exact else approximate_location(*there.values())
+                self.assertEqual((item["ultima_latitud"], item["ultima_longitud"]), expected, path)
+
+    def test_the_real_place_is_anywhere_inside_the_zone(self):
+        for size in (10, 100):
+            with mock.patch.object(config, "ZONE_DIAMETER_M", size):
+                for lat, lon in ((4.711, -74.0721), (60.17, 24.94), (-33.45, -70.66), (0, 0)):
+                    distances = []
+                    for step in range(400):  # A walk across several zones.
+                        place = (lat + step * size * 3e-7, lon + step * size * 5e-7)
+                        zone = approximate_location(*place)
+                        self.assertEqual(zone, approximate_location(*zone))
+                        distances.append(distance_m(*place, *zone))
+                    self.assertLess(max(distances), size / 2 + 0.2)
+                    self.assertGreater(max(distances), size / 4)
+                    self.assertLess(min(distances), size / 8)
 
     def test_travel_time(self):
         self.assertEqual(minimum_travel_time(900), timedelta(0))

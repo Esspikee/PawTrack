@@ -1432,6 +1432,14 @@
             "type": "number",
             "title": "Ultima Longitud"
           },
+          "ubicacion_aproximada": {
+            "type": "boolean",
+            "title": "Ubicacion Aproximada"
+          },
+          "radio_zona_m": {
+            "type": "number",
+            "title": "Radio Zona M"
+          },
           "fecha_ultimo_avistamiento": {
             "type": "string",
             "format": "date-time",
@@ -1467,6 +1475,8 @@
           "total_avistamientos",
           "ultima_latitud",
           "ultima_longitud",
+          "ubicacion_aproximada",
+          "radio_zona_m",
           "fecha_ultimo_avistamiento",
           "cantidad_confirmaciones",
           "es_descubridor",
@@ -1533,6 +1543,14 @@
             "type": "number",
             "title": "Ultima Longitud"
           },
+          "ubicacion_aproximada": {
+            "type": "boolean",
+            "title": "Ubicacion Aproximada"
+          },
+          "radio_zona_m": {
+            "type": "number",
+            "title": "Radio Zona M"
+          },
           "fecha_ultimo_avistamiento": {
             "type": "string",
             "format": "date-time",
@@ -1555,6 +1573,8 @@
           "total_avistamientos",
           "ultima_latitud",
           "ultima_longitud",
+          "ubicacion_aproximada",
+          "radio_zona_m",
           "fecha_ultimo_avistamiento",
           "cantidad_confirmaciones",
           "es_descubridor"
@@ -1673,6 +1693,10 @@
             "type": "boolean",
             "title": "Ubicacion Aproximada"
           },
+          "radio_zona_m": {
+            "type": "number",
+            "title": "Radio Zona M"
+          },
           "descripcion": {
             "type": "string",
             "title": "Descripcion"
@@ -1713,6 +1737,7 @@
           "latitud",
           "longitud",
           "ubicacion_aproximada",
+          "radio_zona_m",
           "descripcion",
           "fecha_creacion",
           "cantidad_confirmaciones",

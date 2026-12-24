@@ -3,8 +3,6 @@
 GPS readings come from the player's device, so these checks stop casual cheating;
 they cannot prove that a modified phone is telling the truth.
 """
-import hashlib
-import hmac
 import math
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,7 +10,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import config
 
 EARTH_RADIUS_M = 6_371_000
-GRID_DEGREES = 0.004  # About 440 m from north to south.
 
 
 def as_utc(value: datetime) -> datetime:
@@ -51,21 +48,16 @@ def is_near(place: tuple[float, float], latitude: float, longitude: float, accur
     return distance_m(*place, latitude, longitude) <= config.CATCH_RADIUS_M + min(accuracy, 100)
 
 
-def approximate_location(animal_id, latitude: float, longitude: float) -> tuple[float, float]:
-    """A stable point somewhere in the same ~440 m square, never the real one.
+def approximate_location(latitude: float, longitude: float) -> tuple[float, float]:
+    """The middle of the circular zone other players see instead of the exact place.
 
-    The point depends only on the animal and the square, so asking repeatedly
-    (or averaging several sightings) does not reveal the exact place.
+    The world is divided into fixed squares that just fit in a circle of
+    ZONE_DIAMETER_M, and every place in a square gives the same middle. So the
+    real place can be anywhere in the square, and asking repeatedly tells no more.
     """
-    lat_cell = math.floor(latitude / GRID_DEGREES)
-    south = lat_cell * GRID_DEGREES
-    lon_step = GRID_DEGREES / max(0.05, math.cos(math.radians(south)))
-    lon_cell = math.floor(longitude / lon_step)
-    digest = hmac.new(
-        config.SECRET_KEY.encode(), f"{animal_id}:{lat_cell}:{lon_cell}".encode(), hashlib.sha256
-    ).digest()
-    offset_lat = int.from_bytes(digest[:4], "big") / 2**32
-    offset_lon = int.from_bytes(digest[4:8], "big") / 2**32
-    lat = min(90.0, max(-90.0, south + offset_lat * GRID_DEGREES))
-    lon = min(180.0, max(-180.0, (lon_cell + offset_lon) * lon_step))
-    return round(lat, 5), round(lon, 5)
+    lat_step = math.degrees(config.ZONE_DIAMETER_M / math.sqrt(2) / EARTH_RADIUS_M)
+    south = math.floor(latitude / lat_step) * lat_step
+    lon_step = lat_step / max(0.05, math.cos(math.radians(south)))
+    lat = min(90.0, south + lat_step / 2)
+    lon = min(180.0, max(-180.0, (math.floor(longitude / lon_step) + 0.5) * lon_step))
+    return round(lat, 6), round(lon, 6)

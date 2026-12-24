@@ -16,9 +16,8 @@ import { clearDraft, readDraft, saveDraft } from "../utils/catchDraft";
 import { sortNearby } from "../utils/nearby";
 
 const DEFAULT_RULES = { permite_archivos: false, precision_maxima_m: 150, radio_m: 300 };
-// Pins are moved up to about 620 m from the real place, so the list looks further
-// than the catch radius. The server makes the final decision with the real place.
-const PIN_BLUR_M = 750;
+// Other players' animals are only known by zone, so the list looks a
+// zone further than the catch radius. The server makes the final decision with the real place.
 const EMPTY_FORM = { breed: "", color: "", description: "", name: "", species: "" };
 
 export default function Catch() {
@@ -65,8 +64,8 @@ export default function Catch() {
 
   const nearby = useMemo(() => {
     if (!place) return [];
-    const reach = (rules.radio_m + PIN_BLUR_M + place.accuracy) / 1000;
-    return sortNearby(animals, place).filter((animal) => animal.id !== animalId && animal.distance != null && animal.distance <= reach);
+    const reach = (animal) => (rules.radio_m + place.accuracy + (animal.zoneRadius ?? 0)) / 1000;
+    return sortNearby(animals, place).filter((animal) => animal.id !== animalId && animal.distance != null && animal.distance <= reach(animal));
   }, [animalId, animals, place, rules.radio_m]);
   const choices = requested ? [requested, ...nearby] : nearby;
   const chosen = who || (requested ? requested.id : place && !nearby.length ? "new" : "");

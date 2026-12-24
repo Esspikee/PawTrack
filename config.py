@@ -104,6 +104,9 @@ CATCH_RADIUS_M = int(os.getenv("CATCH_RADIUS_M", "300"))
 # GPS readings vaguer than this are refused. Computers without GPS are often off
 # by kilometers, so raise it in a local .env to try the game on a PC.
 CATCH_MAX_ACCURACY_M = int(os.getenv("CATCH_MAX_ACCURACY_M", "150"))
+# Other players see a circle of this size instead of the exact place of an animal.
+# A bigger one protects better the homes of the people who find animals.
+ZONE_DIAMETER_M = max(1.0, float(os.getenv("ZONE_DIAMETER_M", "100")))
 CATCH_COOLDOWN_SECONDS = int(os.getenv("CATCH_COOLDOWN_SECONDS", "30"))
 SAME_ANIMAL_HOURS = int(os.getenv("SAME_ANIMAL_HOURS", "12"))
 # For players whose device does not send a time zone, and for older sightings.

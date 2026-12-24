@@ -9,7 +9,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import func, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 from sqlalchemy.exc import IntegrityError
 from jose import JWTError, jwt
 from typing import List
@@ -264,13 +264,14 @@ def ver_avistamiento(avistamiento: models.Avistamiento, usuario: models.Usuario)
     es_mio = avistamiento.id_usuario == usuario.id_usuario
     latitud, longitud = avistamiento.latitud, avistamiento.longitud
     if not es_mio:
-        latitud, longitud = approximate_location(avistamiento.id_animal, latitud, longitud)
+        latitud, longitud = approximate_location(latitud, longitud)
     return {
         "id_avistamiento": avistamiento.id_avistamiento,
         "id_animal": avistamiento.id_animal,
         "latitud": latitud,
         "longitud": longitud,
         "ubicacion_aproximada": not es_mio,
+        "radio_zona_m": 0 if es_mio else config.ZONE_DIAMETER_M / 2,
         "descripcion": avistamiento.descripcion,
         "foto_url": avistamiento.foto_url,
         "fecha_creacion": avistamiento.fecha_creacion,
@@ -280,9 +281,13 @@ def ver_avistamiento(avistamiento: models.Avistamiento, usuario: models.Usuario)
     }
 
 
-def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = False, confirmaciones: int | None = None) -> dict:
-    """An animal as this player may see it: its place on the map is always approximate."""
-    latitud, longitud = approximate_location(animal.id_animal, animal.ultima_latitud, animal.ultima_longitud)
+def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = False, confirmaciones: int | None = None, exacta: bool | None = None) -> dict:
+    """An animal as this player may see it: a zone, or the exact place when they were the last to see it."""
+    latitud, longitud = animal.ultima_latitud, animal.ultima_longitud
+    if exacta is None:
+        exacta = animal.id_animal in vistos_al_final(object_session(animal), [animal.id_animal], usuario)
+    if not exacta:
+        latitud, longitud = approximate_location(latitud, longitud)
     datos = {
         "id_animal": animal.id_animal,
         "nombre": animal.nombre,
@@ -293,6 +298,8 @@ def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = F
         "total_avistamientos": animal.total_avistamientos,
         "ultima_latitud": latitud,
         "ultima_longitud": longitud,
+        "ubicacion_aproximada": not exacta,
+        "radio_zona_m": 0 if exacta else config.ZONE_DIAMETER_M / 2,
         "fecha_ultimo_avistamiento": animal.fecha_ultimo_avistamiento,
         "cantidad_confirmaciones": animal.cantidad_confirmaciones if confirmaciones is None else confirmaciones,
         "es_descubridor": animal.id_descubridor == usuario.id_usuario,
@@ -301,6 +308,18 @@ def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = F
         datos["fecha_primer_avistamiento"] = animal.fecha_primer_avistamiento
         datos["avistamientos"] = [ver_avistamiento(item, usuario) for item in animal.avistamientos]
     return datos
+
+
+def vistos_al_final(db: Session, ids: List[UUID], usuario: models.Usuario) -> set[UUID]:
+    """Which of these animals were last seen by this player, so their last place is the player's own."""
+    filas = db.query(models.Animal.id_animal).join(models.Avistamiento, models.Avistamiento.id_animal == models.Animal.id_animal).filter(
+        models.Animal.id_animal.in_(ids),
+        models.Avistamiento.id_usuario == usuario.id_usuario,
+        models.Avistamiento.fecha_creacion == models.Animal.fecha_ultimo_avistamiento,
+        models.Avistamiento.latitud == models.Animal.ultima_latitud,
+        models.Avistamiento.longitud == models.Animal.ultima_longitud,
+    )
+    return {fila[0] for fila in filas}
 
 
 def ver_animales(animales: List[models.Animal], db: Session, usuario: models.Usuario) -> List[dict]:
@@ -313,7 +332,11 @@ def ver_animales(animales: List[models.Animal], db: Session, usuario: models.Usu
         .group_by(models.Avistamiento.id_animal)
         .all()
     )
-    return [ver_animal(animal, usuario, confirmaciones=confirmaciones.get(animal.id_animal, 0)) for animal in animales]
+    propios = vistos_al_final(db, ids, usuario)
+    return [
+        ver_animal(animal, usuario, confirmaciones=confirmaciones.get(animal.id_animal, 0), exacta=animal.id_animal in propios)
+        for animal in animales
+    ]
 
 
 def animales_cercanos(db: Session, latitud: float, longitud: float, limite: int) -> List[UUID]:
@@ -332,7 +355,7 @@ def animales_cercanos(db: Session, latitud: float, longitud: float, limite: int)
         cerca = consulta.all()
         if len(cerca) >= min(limite, 20):
             break
-    cerca.sort(key=lambda fila: (distance_m(latitud, longitud, *approximate_location(*fila)), str(fila[0])))
+    cerca.sort(key=lambda fila: (distance_m(latitud, longitud, *approximate_location(*fila[1:])), str(fila[0])))
     return [fila[0] for fila in cerca[:limite]]
 
 

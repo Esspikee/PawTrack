@@ -14,7 +14,7 @@ vi.mock("../hooks/useGeolocation", () => ({ useGeolocation: () => ({
   accuracy: 10, coordinates: { latitude: "4.7", longitude: "-74" }, locate, locating: false, locationError: "",
 }) }));
 
-const luna = { id: "luna", name: "Luna", customName: "Luna", species: "Perro", breed: "Husky", color: "Gris", latitude: 4.703, longitude: -74 };
+const luna = { id: "luna", name: "Luna", customName: "Luna", species: "Perro", breed: "Husky", color: "Gris", latitude: 4.702, longitude: -74 };
 const far = { ...luna, id: "far", name: "Lejano", customName: "Lejano", latitude: 5 };
 const saved = mapCatch({
   animal: { id_animal: "new", nombre: "Michi", especie: "Gato", raza: "siames", color_principal: "Crema" },

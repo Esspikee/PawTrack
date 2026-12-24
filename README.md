@@ -329,8 +329,9 @@ travelled from the last catch in that time. Change these limits with the `CATCH_
 and related variables in `.env.example`. Locations come from the player's device,
 so a modified phone can still lie about them.
 
-Other players only see an approximate location (within the same ~440 m square) and
-never who made a sighting. Your own sightings keep the exact place.
+Other players only see a circular zone, 100 m across by default (`ZONE_DIAMETER_M`), and
+never who made a sighting. The zone's middle is not the
+real place, which can be anywhere inside. Your own sightings keep the exact place.
 
 ### 3.4 — Rate limits
 

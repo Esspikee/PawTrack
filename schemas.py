@@ -203,6 +203,8 @@ class AvistamientoResponse(BaseModel):
     latitud: float
     longitud: float
     ubicacion_aproximada: bool
+    # The real place is within this distance of the one given.
+    radio_zona_m: float
     descripcion: str
     foto_url: Optional[str] = None
     fecha_creacion: datetime
@@ -228,9 +230,12 @@ class AnimalResponse(BaseModel):
     color_principal: str
     foto_principal: Optional[str] = None
     total_avistamientos: int
-    # Always approximate: the exact place stays on the server.
+    # The middle of a zone, unless this player was the last to see the animal.
     ultima_latitud: float
     ultima_longitud: float
+    ubicacion_aproximada: bool
+    # The real place is within this distance of the one given.
+    radio_zona_m: float
     fecha_ultimo_avistamiento: datetime
     cantidad_confirmaciones: int
     es_descubridor: bool
