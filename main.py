@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -104,6 +105,8 @@ app = FastAPI(
 limiter = Limiter(key_func=get_remote_address, enabled=config.RATE_LIMIT_ENABLED)
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
+# The app's code travels in about a third of its size, which matters on a phone.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_exception_handler(RateLimitExceeded, lambda request, exc: JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"}))
 
 # 3. CORS para que el frontend web pueda conectarse al API.
@@ -230,6 +233,8 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
     if payload.get("uid", str(usuario.id_usuario)) != str(usuario.id_usuario):
         # That account was deleted and someone registered again with its email.
+        raise credentials_exception
+    if usuario.is_admin and not config.ALLOW_ADMINS:
         raise credentials_exception
 
     return usuario
@@ -639,6 +644,9 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
         )
     if usuario_db.bloqueado:
         raise HTTPException(status_code=403, detail="Esta cuenta está bloqueada por incumplir las normas.")
+    if usuario_db.is_admin and not config.ALLOW_ADMINS:
+        # The same answer as a wrong password, so it does not reveal a correct one.
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos", headers={"WWW-Authenticate": "Bearer"})
     logger.info(
         "Login successful | user_id=%s | email=%s",
         usuario_db.id_usuario,

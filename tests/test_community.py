@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
+import config
 import main
 import models
 import security
@@ -223,7 +224,21 @@ class PointsAndShopTest(CommunityTestCase):
         self.assertEqual(self.db.query(models.Nivel).count(), 10)
 
 
+class PublicCopyTest(CommunityTestCase):
+    def test_administrators_are_kept_out_of_a_copy_strangers_can_reach(self):
+        user = self.db.query(models.Usuario).filter_by(username="ana").one()
+        user.is_admin, user.password = True, security.obtener_password_hasheado("una-clave-larga")
+        self.db.commit()
+        login = lambda password="una-clave-larga": self.client.post("/login", data={"username": "ana@example.com", "password": password})
+        self.assertEqual(login().status_code, 200)
+        with mock.patch.object(config, "ALLOW_ADMINS", False):
+            self.assertEqual((login().status_code, login().json()), (401, login("otra").json()))
+            self.assertEqual(self.client.get("/usuarios/me", headers=self.ana).status_code, 401)
+            self.assertEqual(self.client.get("/usuarios/me", headers=self.beto).status_code, 200)
+
+
 del GameTestCase, CommunityTestCase
+
 
 if __name__ == "__main__":
     unittest.main()

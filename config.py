@@ -85,6 +85,10 @@ if ENVIRONMENT == "production":
 # (useful for local development and automated tests).
 RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() not in ("false", "0", "no")
 
+# Set to false on a copy that strangers can reach, such as a temporary test link:
+# administrators cannot log in there, nor use a session started somewhere else.
+ALLOW_ADMINS = os.getenv("ALLOW_ADMINS", "true").strip().lower() not in ("false", "0", "no")
+
 # Optional version metadata for startup logging
 APP_VERSION = os.getenv("APP_VERSION", "unknown")
 
