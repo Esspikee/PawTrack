@@ -2,10 +2,13 @@ name: Release Check
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "claude/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   release-check:
@@ -23,6 +26,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -40,3 +44,55 @@ jobs:
 
       - name: Run release gate
         run: python scripts/release_check.py
+
+  postgresql:
+    # The database real players use. Local tests run on SQLite.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pawtrack_test
+          POSTGRES_USER: pawtrack
+          POSTGRES_PASSWORD: ci_only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pawtrack -d pawtrack_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://pawtrack:ci_only@localhost:5432/pawtrack_test
+      SECRET_KEY: ci_secret_key_for_release_check_only_replace_in_real_deployments_123456
+      RATE_LIMIT_ENABLED: "false"
+      UPLOADS_DIR: uploads_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Database updates
+        run: python -m unittest discover -s tests -p test_database.py -v
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+
+      - name: Backend tests
+        run: python -m unittest discover -s tests -v
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+
+      - name: Play through the game on a running server
+        env:
+          CATCH_COOLDOWN_SECONDS: "0"
+          PAWTRACK_API_BASE: http://127.0.0.1:8000
+        run: |
+          python reset_db.py
+          python -m uvicorn main:app --port 8000 &
+          curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health
+          python smoke_test.py

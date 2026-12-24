@@ -175,6 +175,12 @@ def main():
         results.append(request("GET", "/usuarios/me", headers=auth(token1)))
         results.append(request("GET", "/animales/", expected=(401,)))
         results.append(request("GET", "/animales/", headers=auth(token1)))
+        near = request("GET", f"/animales/?latitud={place['latitud']}&longitud={place['longitud']}&limite=500", headers=auth(token1))
+        results.append(near)
+        mine = request("GET", "/usuarios/me/animales", headers=auth(token1))
+        results.append(mine)
+        if not all(any(item["id_animal"] == animal_id for item in answer["body"]) for answer in (near, mine)):
+            raise SmokeFailure("The caught animal is missing from the nearby list or from the player's own animals")
         results.append(request("GET", f"/animales/{animal_id}", headers=auth(token1)))
 
         upload = upload_photo(token2)

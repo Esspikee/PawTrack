@@ -17,7 +17,9 @@ RATE_LIMIT_ENABLED=true
 UPLOADS_DIR=/var/data/pawtrack/uploads
 ```
 
-Use a real PostgreSQL database. The app creates tables and seeds level data on startup.
+Use a real PostgreSQL database. The app creates or
+updates the tables and seeds level data on startup. Back up the database before
+putting a new version online: updates cannot be undone.
 Set `CORS_ALLOWED_ORIGINS` to the exact deployed frontend URL. For multiple
 frontends, use a comma-separated list with no trailing slashes.
 
@@ -143,13 +145,12 @@ python scripts/deployed_readiness_check.py \
 Use two accounts and verify:
 
 - Register and log in.
-- Upload a photo.
-- Create an animal with GPS or manual coordinates.
+- Catch a new animal with the camera and GPS on a real phone.
 - See the animal on list/map.
 - Open detail and history.
-- Add a second sighting from another account.
-- Confirm and unconfirm the other user's sighting.
-- Delete your own non-first sighting.
+- Catch the same animal from another account, standing near it.
+- Confirm and unconfirm the other user's sighting, standing near it.
+- Delete your own sighting.
 - Confirm profile stats and achievements update.
 - Confirm `/health` returns `{"status":"ok", ...}` on the deployed backend.
 

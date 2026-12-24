@@ -12,6 +12,30 @@ running app available to testers outside your PC.
 
 ---
 
+## Just trying it on this Windows PC
+
+No Ubuntu or PostgreSQL needed: the game can keep its data in one file. With
+Python 3.12+ and Node.js 22+ installed, in PowerShell from the project folder:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+In `.env`, set `DATABASE_URL=sqlite:///./pawtrack_local.db` and a long random
+`SECRET_KEY`. A PC has no GPS or good camera, so also set `ALLOW_PHOTO_FILES=true`
+and `CATCH_MAX_ACCURACY_M=50000`, and never use those two with real players. Then:
+
+```powershell
+$env:VITE_API_BASE_URL = ""; npm --prefix frontend ci; npm --prefix frontend run build
+.venv\Scripts\python.exe -m uvicorn main:app --port 8000
+```
+
+Open `http://localhost:8000`. The steps below are for inviting other people.
+
+---
+
 ## Step 1 — Build the web app (one time, and after any frontend change)
 
 ```bash

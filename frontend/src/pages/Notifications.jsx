@@ -20,8 +20,9 @@ const NEARBY_DAYS = 7;
 
 function NearbyFinds() {
   const { t } = useTranslation();
-  const { animals } = usePawTrack();
+  const { animals, loadAnimalsNear } = usePawTrack();
   const { coordinates, locate, locating, locationError } = useGeolocation({ auto: false });
+  useEffect(() => { loadAnimalsNear(coordinates); }, [coordinates, loadAnimalsNear]);
   const [openedAt] = useState(() => Date.now());
   const located = validPosition(coordinates);
 

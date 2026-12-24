@@ -2,10 +2,9 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
+from database_for_tests import test_engine
 import main
 import models
 import security
@@ -13,7 +12,7 @@ import security
 
 class SightingDeletionTest(unittest.TestCase):
     def setUp(self):
-        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.engine = test_engine()
         models.Base.metadata.create_all(self.engine)
         self.db = sessionmaker(bind=self.engine)()
         self.db.add(models.Nivel(nivel=1, titulo="Novato", puntos_requeridos=0))

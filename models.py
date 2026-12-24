@@ -113,7 +113,7 @@ class Animal(Base):
     __tablename__ = "animales"
     
     id_animal = Column(GUID(), primary_key=True, default=uuid.uuid4)
-    id_descubridor = Column(GUID(), ForeignKey("usuarios.id_usuario"), nullable=False)
+    id_descubridor = Column(GUID(), ForeignKey("usuarios.id_usuario"), index=True, nullable=False)
     nombre = Column(String(80), nullable=True)
     especie = Column(SQLEnum(EspeciePermitida), nullable=False)
     color_principal = Column(String(50), nullable=False)
@@ -122,9 +122,9 @@ class Animal(Base):
     foto_principal = Column(String(255), nullable=True)
     
     fecha_primer_avistamiento = Column(DateTime(timezone=True), nullable=False)
-    fecha_ultimo_avistamiento = Column(DateTime(timezone=True), nullable=False)
+    fecha_ultimo_avistamiento = Column(DateTime(timezone=True), index=True, nullable=False)
     total_avistamientos = Column(Integer, default=1)
-    ultima_latitud = Column(Float, nullable=False)
+    ultima_latitud = Column(Float, index=True, nullable=False)
     ultima_longitud = Column(Float, nullable=False)
     
     # Relaciones
@@ -188,8 +188,8 @@ class Avistamiento(Base):
     __tablename__ = "avistamientos"
     
     id_avistamiento = Column(GUID(), primary_key=True, default=uuid.uuid4)
-    id_animal = Column(GUID(), ForeignKey("animales.id_animal"), nullable=False)
-    id_usuario = Column(GUID(), ForeignKey("usuarios.id_usuario"), nullable=False)
+    id_animal = Column(GUID(), ForeignKey("animales.id_animal"), index=True, nullable=False)
+    id_usuario = Column(GUID(), ForeignKey("usuarios.id_usuario"), index=True, nullable=False)
     
     latitud = Column(Float, nullable=False)
     longitud = Column(Float, nullable=False)
@@ -214,7 +214,7 @@ class Foto(Base):
     __tablename__ = "fotos"
 
     id_foto = Column(GUID(), primary_key=True, default=uuid.uuid4)
-    id_usuario = Column(GUID(), ForeignKey("usuarios.id_usuario"), nullable=False)
+    id_usuario = Column(GUID(), ForeignKey("usuarios.id_usuario"), index=True, nullable=False)
     url = Column(String(255), unique=True, nullable=False)
     huella = Column(String(64), index=True, nullable=False)
     usada = Column(Boolean, default=False, server_default="false", nullable=False)
@@ -225,7 +225,7 @@ class Confirmacion(Base):
 
     id_confirmacion = Column(GUID(), primary_key=True, default=uuid.uuid4)
     id_usuario = Column(GUID(), ForeignKey("usuarios.id_usuario"), nullable=False)
-    id_avistamiento = Column(GUID(), ForeignKey("avistamientos.id_avistamiento"), nullable=False)
+    id_avistamiento = Column(GUID(), ForeignKey("avistamientos.id_avistamiento"), index=True, nullable=False)
     fecha_confirmacion = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     # XP the author of the sighting got for it. 0 on confirmations from before authors were rewarded.
     xp_autor = Column(Integer, default=0, server_default="0", nullable=False)

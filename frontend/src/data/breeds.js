@@ -28,6 +28,4 @@ export const CAT_BREEDS = [
 
 export const BREEDS = [...DOG_BREEDS, ...CAT_BREEDS];
 
-export const dogBreeds = DOG_BREEDS;
-export const catBreeds = CAT_BREEDS;
 export const breeds = BREEDS;

@@ -24,7 +24,7 @@ const EMPTY_FORM = { breed: "", color: "", description: "", name: "", species: "
 export default function Catch() {
   const { t, animalName } = useTranslation();
   const { animalId } = useParams();
-  const { animals, catchAnimal, currentUser } = usePawTrack();
+  const { animals, catchAnimal, currentUser, loadAnimalDetail, loadAnimalsNear } = usePawTrack();
   const userId = currentUser?.id;
   const [draft] = useState(() => readDraft(userId, animalId));
   const { accuracy, coordinates, locate, locating, locationError } = useGeolocation();
@@ -45,6 +45,18 @@ export default function Catch() {
     api.getCatchRules().then((value) => { if (active) setRules(value); }).catch(() => {});
     return () => { active = false; };
   }, []);
+  useEffect(() => { loadAnimalsNear(place ?? coordinates); }, [coordinates, loadAnimalsNear, place]);
+  // The animal in the address can be missing from the list, which only has the closest ones.
+  const listed = animals.find((animal) => animal.id === animalId);
+  const missing = Boolean(animalId) && !listed;
+  const [fetched, setFetched] = useState(null);
+  useEffect(() => {
+    if (!missing) return undefined;
+    let active = true;
+    loadAnimalDetail(animalId).then((animal) => { if (active) setFetched(animal); }).catch(() => {});
+    return () => { active = false; };
+  }, [animalId, loadAnimalDetail, missing]);
+  const requested = listed ?? (fetched?.id === animalId ? fetched : undefined);
   useEffect(() => {
     if (result) clearDraft();
     else saveDraft(userId, animalId, { form, photo, place, who });
@@ -56,7 +68,6 @@ export default function Catch() {
     const reach = (rules.radio_m + PIN_BLUR_M + place.accuracy) / 1000;
     return sortNearby(animals, place).filter((animal) => animal.id !== animalId && animal.distance != null && animal.distance <= reach);
   }, [animalId, animals, place, rules.radio_m]);
-  const requested = animals.find((animal) => animal.id === animalId);
   const choices = requested ? [requested, ...nearby] : nearby;
   const chosen = who || (requested ? requested.id : place && !nearby.length ? "new" : "");
   const isNew = chosen === "new";

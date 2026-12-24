@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, HTTPException, Request, status, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Query, Request, status, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -7,7 +7,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from sqlalchemy import func, inspect, text, update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 from jose import JWTError, jwt
@@ -17,6 +17,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
 import hmac
+import math
 import re
 
 # Importaciones locales
@@ -24,7 +25,6 @@ from achievements import (
     ACHIEVEMENT_CATEGORIES,
     ACHIEVEMENT_RARITIES,
     RARE_BREED_IDS,
-    breed_from_old_description,
     evaluate_user_achievements,
     ACHIEVEMENT_DEFINITIONS,
     is_valid_breed,
@@ -32,6 +32,7 @@ from achievements import (
 )
 from catch_rules import approximate_location, as_utc, distance_m, is_near, local_date, minimum_travel_time
 from levels import LEVELS, level_for
+from migrate import upgrade_database
 from photos import InvalidPhoto, clean_photo
 from shop import SHOP_ITEMS, SHOP_ITEMS_BY_ID
 from database import engine, SessionLocal
@@ -75,94 +76,11 @@ def seed_niveles() -> None:
         db.close()
 
 
-def ensure_optional_animal_name_column() -> None:
-    """Adds animales.nombre for existing databases created before this feature."""
-    inspector = inspect(engine)
-    columns = {column["name"] for column in inspector.get_columns("animales")}
-    if "nombre" in columns:
-        return
-
-    with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE animales ADD COLUMN nombre VARCHAR(80)"))
-    logger.info("Database migrated | added animales.nombre")
-
-
-def ensure_achievement_columns() -> None:
-    """Adds achievement point storage for existing databases."""
-    inspector = inspect(engine)
-    user_columns = {column["name"] for column in inspector.get_columns("usuarios")}
-
-    with engine.begin() as connection:
-        if "puntos_logros" not in user_columns:
-            connection.execute(text("ALTER TABLE usuarios ADD COLUMN puntos_logros INTEGER DEFAULT 0"))
-            logger.info("Database migrated | added usuarios.puntos_logros")
-        connection.execute(text("UPDATE usuarios SET puntos_logros = 0 WHERE puntos_logros IS NULL"))
-
-
-def ensure_admin_column() -> None:
-    columns = {column["name"] for column in inspect(engine).get_columns("usuarios")}
-    if "is_admin" not in columns:
-        with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE usuarios ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
-
-
-def ensure_catch_columns() -> None:
-    """Adds the columns behind catches, breeds, account recovery, blocking and the shop."""
-    inspector = inspect(engine)
-    user_columns = {column["name"] for column in inspector.get_columns("usuarios")}
-    animal_columns = {column["name"] for column in inspector.get_columns("animales")}
-    sighting_columns = {column["name"] for column in inspector.get_columns("avistamientos")}
-    confirmation_columns = {column["name"] for column in inspector.get_columns("confirmaciones")}
-    timestamp = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
-    additions = {
-        "ultima_captura_en": timestamp,
-        "ultima_captura_latitud": "DOUBLE PRECISION",
-        "ultima_captura_longitud": "DOUBLE PRECISION",
-        "ultima_confirmacion_en": timestamp,
-        "ultima_confirmacion_latitud": "DOUBLE PRECISION",
-        "ultima_confirmacion_longitud": "DOUBLE PRECISION",
-        "codigo_recuperacion": "VARCHAR(64)",
-        "version_token": "INTEGER NOT NULL DEFAULT 0",
-        "bloqueado": "BOOLEAN NOT NULL DEFAULT FALSE",
-        "patitas_gastadas": "INTEGER NOT NULL DEFAULT 0",
-        "avatar": "VARCHAR(40)",
-        "marco": "VARCHAR(40)",
-    }
-    with engine.begin() as connection:
-        for name, sql_type in additions.items():
-            if name not in user_columns:
-                connection.execute(text(f"ALTER TABLE usuarios ADD COLUMN {name} {sql_type}"))
-        if "raza" not in animal_columns:
-            connection.execute(text("ALTER TABLE animales ADD COLUMN raza VARCHAR(40)"))
-        if "fecha_local" not in sighting_columns:
-            connection.execute(text("ALTER TABLE avistamientos ADD COLUMN fecha_local DATE"))
-        if "xp_autor" not in confirmation_columns:
-            connection.execute(text("ALTER TABLE confirmaciones ADD COLUMN xp_autor INTEGER NOT NULL DEFAULT 0"))
-    if "raza" not in animal_columns:
-        fill_breeds_from_old_form()
-
-
-def fill_breeds_from_old_form() -> None:
-    """Runs once: keeps breeds that players typed exactly in the old form."""
-    with SessionLocal() as db:
-        for animal in db.query(models.Animal).options(selectinload(models.Animal.avistamientos)):
-            first = min(animal.avistamientos, key=lambda item: item.fecha_creacion, default=None)
-            if first:
-                animal.raza = breed_from_old_description(first.descripcion, animal.especie)
-        db.commit()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # --- startup ---
-    # 1. Construir las tablas si no existen (gestionado por los modelos SQLAlchemy).
-    models.Base.metadata.create_all(bind=engine)
-    # 2. Aplicar migraciones ligeras para bases existentes.
-    ensure_optional_animal_name_column()
-    ensure_achievement_columns()
-    ensure_admin_column()
-    ensure_catch_columns()
-    # 3. Sembrar los niveles base (idempotente).
+    # Creates or updates the tables without losing data (see migrate.py).
+    upgrade_database(engine)
     seed_niveles()
     logger.info(
         "PawTrack backend started successfully | environment=%s | db_configured=%s | version=%s",
@@ -357,7 +275,7 @@ def ver_avistamiento(avistamiento: models.Avistamiento, usuario: models.Usuario)
     }
 
 
-def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = False) -> dict:
+def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = False, confirmaciones: int | None = None) -> dict:
     """An animal as this player may see it: its place on the map is always approximate."""
     latitud, longitud = approximate_location(animal.id_animal, animal.ultima_latitud, animal.ultima_longitud)
     datos = {
@@ -371,13 +289,46 @@ def ver_animal(animal: models.Animal, usuario: models.Usuario, detalle: bool = F
         "ultima_latitud": latitud,
         "ultima_longitud": longitud,
         "fecha_ultimo_avistamiento": animal.fecha_ultimo_avistamiento,
-        "cantidad_confirmaciones": animal.cantidad_confirmaciones,
+        "cantidad_confirmaciones": animal.cantidad_confirmaciones if confirmaciones is None else confirmaciones,
         "es_descubridor": animal.id_descubridor == usuario.id_usuario,
     }
     if detalle:
         datos["fecha_primer_avistamiento"] = animal.fecha_primer_avistamiento
         datos["avistamientos"] = [ver_avistamiento(item, usuario) for item in animal.avistamientos]
     return datos
+
+
+def ver_animales(animales: List[models.Animal], db: Session, usuario: models.Usuario) -> List[dict]:
+    """A list of animals, counting their confirmations in one question to the database."""
+    ids = [animal.id_animal for animal in animales]
+    confirmaciones = dict(
+        db.query(models.Avistamiento.id_animal, func.count(models.Confirmacion.id_confirmacion))
+        .join(models.Confirmacion, models.Confirmacion.id_avistamiento == models.Avistamiento.id_avistamiento)
+        .filter(models.Avistamiento.id_animal.in_(ids))
+        .group_by(models.Avistamiento.id_animal)
+        .all()
+    )
+    return [ver_animal(animal, usuario, confirmaciones=confirmaciones.get(animal.id_animal, 0)) for animal in animales]
+
+
+def animales_cercanos(db: Session, latitud: float, longitud: float, limite: int) -> List[UUID]:
+    """Ids of the closest animals. Looks around the player first and further out only if few are found.
+
+    Distances use the approximate places, so asking from many spots never reveals a real one.
+    """
+    cerca = []
+    for grados in (0.25, 2.5, None):  # About 28 km, 280 km and everywhere.
+        consulta = db.query(models.Animal.id_animal, models.Animal.ultima_latitud, models.Animal.ultima_longitud)
+        if grados:
+            ancho = grados / max(0.01, math.cos(math.radians(latitud)))
+            consulta = consulta.filter(models.Animal.ultima_latitud.between(latitud - grados, latitud + grados))
+            if abs(longitud) + ancho < 180:
+                consulta = consulta.filter(models.Animal.ultima_longitud.between(longitud - ancho, longitud + ancho))
+        cerca = consulta.all()
+        if len(cerca) >= min(limite, 20):
+            break
+    cerca.sort(key=lambda fila: (distance_m(latitud, longitud, *approximate_location(*fila)), str(fila[0])))
+    return [fila[0] for fila in cerca[:limite]]
 
 
 def bloquear_animal(db: Session, id_animal: UUID) -> models.Animal | None:
@@ -488,9 +439,6 @@ def cerrar_reportes(db: Session, tipo: str, id_objeto: UUID, estado: str) -> int
     ).update({"estado": estado, "fecha_revision": datetime.now(timezone.utc)}, synchronize_session=False)
 
 
-CON_AVISTAMIENTOS = selectinload(models.Animal.avistamientos).selectinload(models.Avistamiento.confirmaciones)
-
-
 # ==========================================
 # ENDPOINT DE INICIO
 # ==========================================
@@ -541,10 +489,6 @@ def obtener_logros_usuario(
         ],
         "logros": logros,
     }
-
-@app.get("/usuarios/", response_model=List[schemas.UsuarioPublico])
-def obtener_usuarios(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
-    return db.query(models.Usuario).all()
 
 @app.post("/usuarios/", response_model=schemas.UsuarioRegistrado)
 @limiter.limit("3/minute")
@@ -749,9 +693,28 @@ def subir_imagen(
 # ENDPOINTS DE ANIMALES (INDIVIDUO Y CICLO DE VIDA)
 # ==========================================
 @app.get("/animales/", response_model=List[schemas.AnimalResponse])
-def obtener_animales(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
-    animales = db.query(models.Animal).options(CON_AVISTAMIENTOS).all()
-    return [ver_animal(animal, current_user) for animal in animales]
+def obtener_animales(
+    latitud: float | None = Query(None, ge=-90, le=90),
+    longitud: float | None = Query(None, ge=-180, le=180),
+    limite: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """The animals closest to a place, or the ones seen last when no place is given."""
+    if latitud is None or longitud is None:
+        recientes = db.query(models.Animal).order_by(models.Animal.fecha_ultimo_avistamiento.desc(), models.Animal.id_animal).limit(limite)
+        return ver_animales(recientes.all(), db, current_user)
+    ids = animales_cercanos(db, latitud, longitud, limite)
+    por_id = {animal.id_animal: animal for animal in db.query(models.Animal).filter(models.Animal.id_animal.in_(ids))}
+    return ver_animales([por_id[item] for item in ids if item in por_id], db, current_user)
+
+
+@app.get("/usuarios/me/animales", response_model=List[schemas.AnimalResponse])
+def obtener_mis_animales(db: Session = Depends(get_db), current_user: models.Usuario = Depends(get_current_user)):
+    """Every animal this player has caught, wherever it lives."""
+    vistos = db.query(models.Avistamiento.id_animal).filter(models.Avistamiento.id_usuario == current_user.id_usuario)
+    animales = db.query(models.Animal).filter(models.Animal.id_animal.in_(vistos)).order_by(models.Animal.fecha_ultimo_avistamiento.desc())
+    return ver_animales(animales.all(), db, current_user)
 
 @app.get("/animales/{id_animal}", response_model=schemas.AnimalDetalleResponse)
 def obtener_animal_detalle(

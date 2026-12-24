@@ -1,16 +1,14 @@
 from datetime import datetime, timezone
-import os
 import sys
 import types
 import unittest
 import re
 from pathlib import Path
 
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("SECRET_KEY", "test-secret-key-that-is-long-enough")
+from database_for_tests import test_engine
+
 sys.modules.setdefault("dotenv", types.SimpleNamespace(load_dotenv=lambda *args, **kwargs: None))
 
 from achievements import BREEDS, breed_from_old_description, evaluate_user_achievements
@@ -50,7 +48,7 @@ class AchievementEngineTest(unittest.TestCase):
         self.assertFalse(self.achievement_by_id(achievements, "new_discovery")["completado"])
 
     def setUp(self):
-        self.engine = create_engine("sqlite:///:memory:")
+        self.engine = test_engine()
         models.Base.metadata.create_all(bind=self.engine)
         self.Session = sessionmaker(bind=self.engine)
         self.db = self.Session()

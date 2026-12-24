@@ -1,18 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import io
-import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
-os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("SECRET_KEY", "test-secret-key-that-is-long-enough")
+from database_for_tests import test_engine
 
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from catch_rules import approximate_location, distance_m, minimum_travel_time
@@ -41,9 +38,7 @@ def picture(shade=0, gps=False, fmt="JPEG"):
 class GameTestCase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
-        self.engine = create_engine(
-            f"sqlite:///{Path(self.folder.name).as_posix()}/test.db", connect_args={"check_same_thread": False, "timeout": 20}
-        )
+        self.engine = test_engine(f"{Path(self.folder.name).as_posix()}/test.db")
         models.Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, autoflush=False)
         self.db = self.Session()

@@ -142,7 +142,10 @@ export const api = {
     form.append("file", file);
     return request("/upload", { method: "POST", auth: true, body: form });
   },
-  listAnimals: () => request("/animales/", { auth: true }),
+  // The place is rounded to about 1 km: enough to find what is near, without
+  // leaving the player's exact position in the server's logs.
+  listAnimals: (place) => request(place ? `/animales/?latitud=${Number(place.latitude).toFixed(2)}&longitud=${Number(place.longitude).toFixed(2)}` : "/animales/", { auth: true }),
+  getMyAnimals: () => request("/usuarios/me/animales", { auth: true }),
   getAnimal: (id) => request(`/animales/${id}`, { auth: true }),
   getCatchRules: () => request("/capturas/reglas", { auth: true }),
   catchAnimal: (data) => request("/capturas", {

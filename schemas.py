@@ -24,21 +24,6 @@ class UsuarioBase(BaseModel):
     username: str
     email: str
 
-class UsuarioPublico(BaseModel):
-    """Esquema seguro para listar usuarios públicamente (sin email)."""
-    id_usuario: uuid.UUID
-    username: str
-    puntos_totales: int
-    puntos_logros: int
-    nivel_actual: int
-    fecha_creacion: datetime
-    animales_descubiertos: int
-    avistamientos_realizados: int
-    confirmaciones_realizadas: int
-
-    class Config:
-        from_attributes = True
-
 class UsuarioCreate(UsuarioBase):
     username: str = Field(..., min_length=1, max_length=50, pattern=r"\S")
     # Validación de formato de email SOLO en la entrada (creación). Los modelos

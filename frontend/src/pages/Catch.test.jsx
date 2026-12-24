@@ -24,8 +24,9 @@ const saved = mapCatch({
 });
 const photo = () => new File(["jpg"], "cat.jpg", { type: "image/jpeg" });
 
-function mount({ animals = [], catchAnimal = vi.fn().mockResolvedValue(saved), currentUser, locale = "es", path = "/catch" } = {}) {
-  const view = render(<PawTrackContext.Provider value={{ animals, catchAnimal, currentUser, locale }}>
+const loadAnimalsNear = vi.fn();
+function mount({ animals = [], loadAnimalDetail = vi.fn().mockRejectedValue(new Error("404")), catchAnimal = vi.fn().mockResolvedValue(saved), currentUser, locale = "es", path = "/catch" } = {}) {
+  const view = render(<PawTrackContext.Provider value={{ animals, catchAnimal, currentUser, loadAnimalDetail, loadAnimalsNear, locale }}>
     <MemoryRouter initialEntries={[path]}><Routes><Route path="/catch/:animalId?" element={<Catch />} /></Routes></MemoryRouter>
   </PawTrackContext.Provider>);
   return { ...view, catchAnimal };
@@ -111,6 +112,15 @@ describe("catching an animal", () => {
     expect(screen.getByRole("link", { name: "Ver mi colección" }).getAttribute("href")).toBe("/codex/animals");
     await userEvent.click(screen.getByRole("button", { name: "Capturar otro" }));
     expect(screen.queryByText("¡Nuevo descubrimiento!")).toBeNull();
+  });
+
+  it("loads the animal in the address when it is not among the closest ones", async () => {
+    const loadAnimalDetail = vi.fn().mockResolvedValue(luna);
+    const { container } = mount({ animals: [], loadAnimalDetail, path: "/catch/luna" });
+    await waitFor(() => expect(loadAnimalDetail).toHaveBeenCalledWith("luna"));
+    await choosePhoto(container);
+    await waitFor(() => expect(container.querySelector('input[value="luna"]').checked).toBe(true));
+    expect(loadAnimalsNear).toHaveBeenCalledWith(expect.objectContaining({ latitude: "4.7" }));
   });
 
   it("lists only animals seen nearby and asks who it is", async () => {

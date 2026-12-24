@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); position.value = { latitude: 
 const raw = { id_animal: "luna", nombre: "Luna", especie: "Perro", raza: "husky", color_principal: "Gris", total_avistamientos: 1,
   ultima_latitud: 4.71, ultima_longitud: -74.07, fecha_ultimo_avistamiento: new Date().toISOString(), es_descubridor: true };
 function mount(page, context = {}, path = "/") {
-  return render(<PawTrackContext.Provider value={{ animals: [], loadAnimals: vi.fn(), loadCurrentUser: vi.fn(), loadAchievements: vi.fn(), ...context }}>
+  return render(<PawTrackContext.Provider value={{ animals: [], loadAnimals: vi.fn(), loadAnimalsNear: vi.fn(), loadCurrentUser: vi.fn(), loadAchievements: vi.fn(), ...context }}>
     <MemoryRouter initialEntries={[path]}><Routes><Route path="/" element={page} /><Route path="/animals/:animalId/edit" element={page} /><Route path="/animals/:animalId" element={<p>Ficha</p>} /></Routes></MemoryRouter>
   </PawTrackContext.Provider>);
 }

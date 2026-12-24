@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AUTH_TOKEN_CLEARED_EVENT, api, clearToken, getToken, hasToken, setToken, tokenNeedsRenewal } from "../services/api";
 import { clearDraft } from "../utils/catchDraft";
 import { mapAchievementsResponse, mapAnimal, mapCatch, mapSighting, mapUser } from "../utils/dataMappers";
+import { distanceKm, validPosition } from "../utils/nearby";
 import { PawTrackContext } from "./usePawTrack";
 
 export function PawTrackProvider({ children }) {
@@ -19,6 +20,8 @@ export function PawTrackProvider({ children }) {
   const [animalsError, setAnimalsError] = useState("");
   const [userError, setUserError] = useState("");
   const achievementsRef = useRef([]);
+  const animalsPlace = useRef(null); // Where the loaded animals are around, once known.
+  const animalsRequest = useRef(0);
   const achievementToastTimer = useRef(null);
   const [languagePreference, setLanguagePreference] = useState(readLanguagePreference);
   const [browserLanguage, setBrowserLanguage] = useState(() => typeof navigator === "undefined" ? "es" : navigator.language);
@@ -39,23 +42,35 @@ export function PawTrackProvider({ children }) {
       setAnimalsLoading(false);
       return [];
     }
+    const request = animalsRequest.current + 1;
+    animalsRequest.current = request;
+    const isCurrent = () => getToken() === sessionToken && animalsRequest.current === request;
     setAnimalsLoading(true);
     setAnimalsError("");
     try {
-      const mapped = (await api.listAnimals())
+      const mapped = (await api.listAnimals(animalsPlace.current))
         .map(mapAnimal)
         .sort((a, b) => new Date(b.lastSeenAt) - new Date(a.lastSeenAt));
-      if (getToken() !== sessionToken) return [];
+      if (!isCurrent()) return [];
       setAnimals(mapped);
       return mapped;
     } catch (error) {
-      if (getToken() !== sessionToken) return [];
+      if (!isCurrent()) return [];
       setAnimalsError(error.message);
       throw error;
     } finally {
-      if (getToken() === sessionToken) setAnimalsLoading(false);
+      if (isCurrent()) setAnimalsLoading(false);
     }
   }, []);
+
+  // Screens call this when they learn where the player is. The server sends the
+  // closest animals, so it only has to be asked again after moving a while.
+  const loadAnimalsNear = useCallback((position) => {
+    if (!validPosition(position)) return;
+    if (animalsPlace.current && distanceKm(animalsPlace.current, position) < 1) return;
+    animalsPlace.current = { latitude: position.latitude, longitude: position.longitude };
+    loadAnimals().catch(() => {});
+  }, [loadAnimals]);
 
   const loadCurrentUser = useCallback(async () => {
     const sessionToken = getToken();
@@ -163,6 +178,7 @@ export function PawTrackProvider({ children }) {
   useEffect(() => {
     const handleTokenCleared = () => {
       setAuthenticated(false);
+      animalsPlace.current = null;
       setAnimals([]);
       setAnimalsError("");
       setAnimalsLoading(false);
@@ -232,6 +248,7 @@ export function PawTrackProvider({ children }) {
     loadAchievements,
     loadAnimalDetail,
     loadAnimals,
+    loadAnimalsNear,
     loadCurrentUser,
     loadHistory,
     login,
@@ -258,6 +275,7 @@ export function PawTrackProvider({ children }) {
     loadAchievements,
     loadAnimalDetail,
     loadAnimals,
+    loadAnimalsNear,
     loadCurrentUser,
     loadHistory,
     login,

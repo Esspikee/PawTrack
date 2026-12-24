@@ -1,5 +1,5 @@
 import { useTranslation } from "../i18n/useTranslation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import AnimalMap from "../components/AnimalMap";
 import AnimalCard from "../components/AnimalCard";
@@ -14,12 +14,13 @@ import { distanceLabel, sortNearby, validPosition } from "../utils/nearby";
 
 export default function Animals() {
   const { t, count, relativeTime, animalName } = useTranslation();
-  const { animals, animalsError, animalsLoading, loadAnimals } = usePawTrack();
+  const { animals, animalsError, animalsLoading, loadAnimals, loadAnimalsNear } = usePawTrack();
   const [searchTerm, setSearchTerm] = useState("");
   const [species, setSpecies] = useState("");
   const [view, setView] = useState("map");
   const [selectedId, setSelectedId] = useState(null);
   const geo = useGeolocation({ auto: false });
+  useEffect(() => { loadAnimalsNear(geo.coordinates); }, [geo.coordinates, loadAnimalsNear]);
   const filtered = useMemo(() => sortNearby(animals, geo.coordinates).filter(animal =>
     (!species || animal.species === species) && [animal.name, animal.species, t(animal.species), animal.color, animal.breed, t(animal.breed), animal.description]
       .some(value => value?.toLowerCase().includes(searchTerm.trim().toLowerCase()))), [animals, species, searchTerm, geo.coordinates, t]);
@@ -33,7 +34,7 @@ export default function Animals() {
     {geo.locationError && <p className="form-message warning">{t(geo.locationError)}</p>}
     {!validPosition(geo.coordinates) && <p className="map-note">{t("Activa tu ubicación para ver distancias.")}</p>}
 
-    {animalsLoading ? <StatusPanel message={t("Cargando animales...")} /> : animalsError ? <StatusPanel action={() => loadAnimals().catch(() => {})} message={t(animalsError)} type="error" /> : <>
+    {animalsLoading && !animals.length ? <StatusPanel message={t("Cargando animales...")} /> : animalsError ? <StatusPanel action={() => loadAnimals().catch(() => {})} message={t(animalsError)} type="error" /> : <>
       {view === "map" && <><AnimalMap animals={filtered} position={geo.coordinates} onSelect={setSelectedId} selectedId={selected?.id} onLocate={geo.locate} locating={geo.locating} />{selected && <section className="map-selection nearby-selection"><div className="selected-animal"><AnimalPhoto animal={selected} /><div><h2>{animalName(selected)}</h2><p>{t(selected.species)} · {selected.color}</p><small>{relativeTime(selected.lastSeenAt)}{selected.distance != null ? ` · ${distanceLabel(selected.distance, t)}` : ""}</small><span className="confirmation-label"><Icon name="check" size={16} />{count(selected.confirmations, "confirmación", "confirmaciones")}</span></div></div><div className="selection-actions"><PixelButton variant="secondary" to={`/animals/${selected.id}/history`}>{t("Ver historia")}</PixelButton><PixelButton to={`/catch/${selected.id}`} icon={<Icon name="paw" size={18} />}>{t("Lo veo ahora")}</PixelButton></div></section>}</>}
       {view === "list" && <><p className="map-note">{count(filtered.length, "animal", "animales")}{" "}{validPosition(geo.coordinates) ? t("por distancia") : t("por fecha")}</p><section className="discovery-grid">{filtered.map(animal => <AnimalCard key={animal.id} animal={animal} />)}</section></>}
       {filtered.length === 0 && <section className="pixel-panel empty-discovery"><Icon name="search" /><h2>{t("No encontramos animales")}</h2><p>{t("Prueba otra búsqueda o registra un nuevo animal.")}</p><Link className="inline-action" to="/catch">{t("Capturar animal →")}</Link></section>}

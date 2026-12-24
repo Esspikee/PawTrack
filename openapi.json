@@ -128,31 +128,6 @@
       }
     },
     "/usuarios/": {
-      "get": {
-        "summary": "Obtener Usuarios",
-        "operationId": "obtener_usuarios_usuarios__get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/UsuarioPublico"
-                  },
-                  "type": "array",
-                  "title": "Response Obtener Usuarios Usuarios  Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ]
-      },
       "post": {
         "summary": "Crear Usuario",
         "description": "Crear nuevo usuario. Retorna datos completos incluyendo email al usuario que se registró.",
@@ -383,7 +358,96 @@
     "/animales/": {
       "get": {
         "summary": "Obtener Animales",
+        "description": "The animals closest to a place, or the ones seen last when no place is given.",
         "operationId": "obtener_animales_animales__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "latitud",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 90,
+                  "minimum": -90
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Latitud"
+            }
+          },
+          {
+            "name": "longitud",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 180,
+                  "minimum": -180
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Longitud"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limite"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AnimalResponse"
+                  },
+                  "title": "Response Obtener Animales Animales  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usuarios/me/animales": {
+      "get": {
+        "summary": "Obtener Mis Animales",
+        "description": "Every animal this player has caught, wherever it lives.",
+        "operationId": "obtener_mis_animales_usuarios_me_animales_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -394,7 +458,7 @@
                     "$ref": "#/components/schemas/AnimalResponse"
                   },
                   "type": "array",
-                  "title": "Response Obtener Animales Animales  Get"
+                  "title": "Response Obtener Mis Animales Usuarios Me Animales Get"
                 }
               }
             }
@@ -2591,62 +2655,6 @@
           "password"
         ],
         "title": "UsuarioCreate"
-      },
-      "UsuarioPublico": {
-        "properties": {
-          "id_usuario": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id Usuario"
-          },
-          "username": {
-            "type": "string",
-            "title": "Username"
-          },
-          "puntos_totales": {
-            "type": "integer",
-            "title": "Puntos Totales"
-          },
-          "puntos_logros": {
-            "type": "integer",
-            "title": "Puntos Logros"
-          },
-          "nivel_actual": {
-            "type": "integer",
-            "title": "Nivel Actual"
-          },
-          "fecha_creacion": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Fecha Creacion"
-          },
-          "animales_descubiertos": {
-            "type": "integer",
-            "title": "Animales Descubiertos"
-          },
-          "avistamientos_realizados": {
-            "type": "integer",
-            "title": "Avistamientos Realizados"
-          },
-          "confirmaciones_realizadas": {
-            "type": "integer",
-            "title": "Confirmaciones Realizadas"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id_usuario",
-          "username",
-          "puntos_totales",
-          "puntos_logros",
-          "nivel_actual",
-          "fecha_creacion",
-          "animales_descubiertos",
-          "avistamientos_realizados",
-          "confirmaciones_realizadas"
-        ],
-        "title": "UsuarioPublico",
-        "description": "Esquema seguro para listar usuarios públicamente (sin email)."
       },
       "UsuarioRegistrado": {
         "properties": {

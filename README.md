@@ -108,6 +108,7 @@ sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE pawtrack_db TO pawtra
 
 > You do **not** need to create any tables. The app creates them automatically
 > the first time it starts, and seeds the level data too.
+> It also updates an older database without losing data (see `migrate.py`).
 
 ### Step 3 — Create a Python virtual environment
 
@@ -255,8 +256,8 @@ await fetch("http://127.0.0.1:8000/usuarios/me", {
 ```
 
 Notes:
-- The token **expires after 60 minutes**. There is no refresh endpoint — when you
-  get a `401`, send the user back through login.
+- The token lasts **30 days**. `POST /sesion/renovar` swaps a valid one for a fresh
+  one; the web app does it when it opens. On a `401`, send the user to log in.
 - **Do NOT use cookies / `credentials: "include"`.** Auth is header-based only.
   (The server's CORS is configured for header auth, not cookies.)
 
@@ -293,13 +294,13 @@ removes the location and phone details that cameras hide inside it.
 | `POST /usuarios/` | no | Register a user (JSON: `username`, `email`, `password` of 8+ characters) → also returns `codigo_recuperacion`, shown only once |
 | `POST /cuenta/recuperar` | no | Set a new password with the recovery code (`email`, `codigo`, `password_nueva`) → next code; ends old sessions |
 | `POST /usuarios/me/codigo-recuperacion` | **yes** | Replace the recovery code (`password`) |
-| `GET /usuarios/` | **yes** | List all users (public profiles, no email) |
 | `GET /usuarios/me` | **yes** | The logged-in user's full profile + stats |
 | `POST /login` | no | Log in (**form-encoded**) → returns `access_token` |
 | `POST /upload` | **yes** | Upload one image (multipart, field `file`) → `{filename, url}` |
 | `GET /capturas/reglas` | **yes** | The current catch rules (distance, waiting times) |
 | `POST /capturas` | **yes** | Catch a new or known animal; the only way to add animals and sightings |
-| `GET /animales/` | **yes** | List all animals (the map/catalogue), at approximate locations |
+| `GET /animales/` | **yes** | The animals closest to `latitud` and `longitud`, or the ones seen last. `limite` is 200 by default and 500 at most. Approximate locations |
+| `GET /usuarios/me/animales` | **yes** | Every animal you have caught |
 | `GET /animales/{id}` | **yes** | One animal's full detail + its sightings |
 | `PUT /animales/{id}` | **yes** | Edit an animal (owner only) |
 | `GET /animales/{id}/historial` | **yes** | Full chronological sighting history of an animal |
@@ -357,7 +358,7 @@ RATE_LIMIT_ENABLED=false uvicorn main:app --reload
 | `ModuleNotFoundError` when starting the server | Virtual env not active. Run `source .venv/bin/activate`, then `pip install -r requirements.txt`. |
 | `Address already in use` on port 8000 | Another server is running. Use a different port: `uvicorn main:app --reload --port 8001`. |
 | Login returns `422` | You sent JSON. Login must be **form-url-encoded** (see 3.1). |
-| Any protected call returns `401` | Missing `Authorization: Bearer <token>` header, or the token expired (60 min) — log in again. |
+| Any protected call returns `401` | Missing `Authorization: Bearer <token>` header, or the session ended (30 days without opening the game) — log in again. |
 | CORS error in the browser | Don't use `credentials: "include"`. Send the token in the `Authorization` header. |
 
 ---
@@ -366,7 +367,7 @@ RATE_LIMIT_ENABLED=false uvicorn main:app --reload
 
 This is an MVP for a small closed beta (~10–15 friends), so a few things are
 intentionally simple for now:
-- No pagination — list endpoints return everything (fine at this scale).
+- The animal list returns up to 500 animals; there is no second page.
 - Sightings can be **deleted** by their author but not edited; there's no
   endpoint to delete a whole animal.
 - Uploaded images are served publicly via their URL.

@@ -8,11 +8,12 @@ import StatusPanel from "../components/StatusPanel";
 import TopBar from "../components/TopBar";
 import { usePawTrack } from "../context/usePawTrack";
 import { api } from "../services/api";
-import { mapSighting } from "../utils/dataMappers";
+import { mapAnimal, mapSighting } from "../utils/dataMappers";
 
 export default function MySightings() {
-  const { t, dateTime } = useTranslation();
-  const { currentUser, animals = [] } = usePawTrack();
+  const { t, animalName, dateTime } = useTranslation();
+  const { currentUser } = usePawTrack();
+  const [animals, setAnimals] = useState([]);
   const [sightings, setSightings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -23,9 +24,9 @@ export default function MySightings() {
     let active = true;
     Promise.resolve().then(() => {
       if (active) { setLoading(true); setError(""); }
-      return api.getMySightings();
-    }).then((rows) => {
-      if (active) setSightings(rows.map(mapSighting));
+      return Promise.all([api.getMyAnimals(), api.getMySightings()]);
+    }).then(([mine, rows]) => {
+      if (active) { setAnimals(mine.map(mapAnimal)); setSightings(rows.map(mapSighting)); }
     }).catch((failure) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -40,7 +41,7 @@ export default function MySightings() {
       <section className="my-sightings-list" aria-label={t("Tus avistamientos")}>
         {sightings.map((sighting) => <article className="my-sighting-card" key={sighting.id}>
           <Link className="inline-action" to={`/animals/${sighting.animalId}`}>
-            {animals.find((animal) => animal.id === sighting.animalId)?.name || t("Ver animal")}
+            {animals.some((animal) => animal.id === sighting.animalId) ? animalName(animals.find((animal) => animal.id === sighting.animalId)) : t("Ver animal")}
           </Link>
           <small>{dateTime(sighting.createdAt).date} · {dateTime(sighting.createdAt).time}</small>
           <p>{sighting.description || t("Sin descripción.")}</p>

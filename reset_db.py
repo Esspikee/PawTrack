@@ -5,7 +5,9 @@ Run with the project's Python executable.
 """
 from database import engine, SessionLocal
 from levels import LEVELS
+from migrate import upgrade_database
 import models
+from sqlalchemy import text
 from datetime import datetime
 import logging_config
 
@@ -13,8 +15,10 @@ logger = logging_config.get_logger(__name__)
 
 logger.info('Dropping all tables...')
 models.Base.metadata.drop_all(bind=engine)
+with engine.begin() as connection:
+    connection.execute(text('DROP TABLE IF EXISTS alembic_version'))
 logger.info('Creating all tables from models...')
-models.Base.metadata.create_all(bind=engine)
+upgrade_database(engine)
 
 logger.info('Seeding niveles...')
 s = SessionLocal()

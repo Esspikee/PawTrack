@@ -38,6 +38,23 @@ describe("session and save recovery", () => {
     expect(api.catchAnimal).toHaveBeenCalledTimes(1);
   });
 
+  it("asks again only after the player moves, and ignores an older answer that arrives late", async () => {
+    setToken("t");
+    const answers = [];
+    api.listAnimals.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const { result } = renderHook(() => usePawTrack(), { wrapper: PawTrackProvider });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => { result.current.loadAnimalsNear({ latitude: "", longitude: "" }); });
+    act(() => { result.current.loadAnimalsNear({ latitude: "4.7110", longitude: "-74.0721" }); });
+    act(() => { result.current.loadAnimalsNear({ latitude: "4.7112", longitude: "-74.0722" }); });
+    expect(answers).toHaveLength(2);
+    expect(api.listAnimals).toHaveBeenLastCalledWith({ latitude: "4.7110", longitude: "-74.0721" });
+    await act(async () => { answers[1]([caught.animal]); });
+    await act(async () => { answers[0]([]); });
+    expect(result.current.animals).toHaveLength(1);
+    expect(result.current.animalsLoading).toBe(false);
+  });
+
   it("asks for animals only with a session and forgets them on logout", async () => {
     api.listAnimals.mockResolvedValue([caught.animal]);
     const { result } = await mountSession();
