@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash  # Stops at the first failure, also inside a pipe.
+
 jobs:
   release-check:
     runs-on: ubuntu-latest
@@ -20,16 +24,16 @@ jobs:
       UPLOADS_DIR: uploads_ci
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -43,7 +47,11 @@ jobs:
         run: npm ci
 
       - name: Run release gate
-        run: python scripts/release_check.py
+        run: python scripts/release_check.py 2>&1 | tee check.log
+
+      - name: Say why it failed
+        if: failure()
+        run: python scripts/explain_failure.py check.log
 
   postgresql:
     # The database real players use. Local tests run on SQLite.
@@ -66,10 +74,10 @@ jobs:
       UPLOADS_DIR: uploads_ci
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -78,16 +86,17 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
 
       - name: Database updates
-        run: python -m unittest discover -s tests -p test_database.py -v
+        run: python -m unittest discover -s tests -p test_database.py -v 2>&1 | tee check.log
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
 
       - name: Backend tests
-        run: python -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -v 2>&1 | tee check.log
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
 
       - name: Play through the game on a running server
+        if: ${{ !cancelled() }}
         env:
           CATCH_COOLDOWN_SECONDS: "0"
           PAWTRACK_API_BASE: http://127.0.0.1:8000
@@ -95,4 +104,8 @@ jobs:
           python reset_db.py
           python -m uvicorn main:app --port 8000 &
           curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health
-          python smoke_test.py
+          python smoke_test.py 2>&1 | tee check.log
+
+      - name: Say why it failed
+        if: failure()
+        run: python scripts/explain_failure.py check.log

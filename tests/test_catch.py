@@ -177,7 +177,7 @@ class CatchTest(GameTestCase):
     def test_nothing_about_animals_or_players_is_public(self):
         result = self.catch(self.ana, **DOG).json()
         animal, sighting = result["animal"]["id_animal"], result["avistamiento"]["id_avistamiento"]
-        for path in ("/animales/", f"/animales/{animal}", f"/animales/{animal}/historial", "/usuarios/", f"/avistamientos/{sighting}/confirmaciones"):
+        for path in ("/animales/", f"/animales/{animal}", f"/animales/{animal}/historial", "/usuarios/me/animales", f"/avistamientos/{sighting}/confirmaciones"):
             self.assertEqual(self.client.get(path).status_code, 401, path)
 
     def test_other_players_get_an_approximate_place_and_no_author(self):
